@@ -55,6 +55,8 @@ struct LibraryStartup {
     library: StartupLibrary,
     presets: Vec<(String, PathBuf)>,
     explicit_paths: bool,
+    /// Why the paths from the command line were not used.
+    notice: Option<String>,
 }
 
 pub struct App {
@@ -145,13 +147,26 @@ impl App {
             .name("library-startup".into())
             .spawn(move || {
                 let mut library = resolve_startup_library(&cli_paths, &startup_config);
+                let mut notice = None;
+                // A mistyped path falls back to the saved or default Music folder
+                // instead of the folder picker; the error is shown in the status line.
+                if !cli_paths.is_empty()
+                    && let StartupLibrary::NeedsPicker(Some(message)) = &library
+                {
+                    let fallback = resolve_startup_library(&[], &startup_config);
+                    if matches!(fallback, StartupLibrary::Ready { .. }) {
+                        notice = Some(message.clone());
+                        library = fallback;
+                    }
+                }
                 if let StartupLibrary::Ready { roots, .. } = &mut library {
                     *roots = deduplicate_roots(std::mem::take(roots));
                 }
                 let _ = startup_tx.send(LibraryStartup {
+                    explicit_paths: !cli_paths.is_empty() && notice.is_none(),
                     library,
                     presets: suggested_music_folders(),
-                    explicit_paths: !cli_paths.is_empty(),
+                    notice,
                 });
             })
             .map_err(|error| format!("Could not check folders: {error}"))?;
@@ -180,6 +195,9 @@ impl App {
 
     fn finish_library_startup(&mut self, startup: LibraryStartup) {
         self.folder_presets = startup.presets;
+        if let Some(notice) = startup.notice {
+            self.set_status(notice);
+        }
         // A folder selected while discovery was running takes priority.
         if self.local.generation != 0 {
             return;
