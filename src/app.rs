@@ -3,13 +3,10 @@ pub mod local;
 pub mod playlists;
 pub mod sc;
 mod transport;
-pub mod ytm;
-pub mod ytm_account;
 
 use self::local::{LocalRow, LocalState};
 use self::sc::ScState;
 use self::transport::Transport;
-use self::ytm::YtmState;
 use crate::config::{
     AppConfig, LibraryOrigin, StartupLibrary, library_cache_path, load_config, normalize_roots,
     resolve_startup_library, suggested_music_folders,
@@ -22,16 +19,10 @@ use crate::core::fft::AudioAnalyzer;
 use crate::core::library::{LibraryEvent, index::deduplicate_roots};
 use crate::core::lyrics::{LyricsLoaded, LyricsRequest, LyricsState, spawn_lyrics_worker};
 use crate::core::queue::QueueState;
-use crate::core::stream::youtube::{
-    CancelOnDrop, ResolveRequest, ResolveResponse, StreamRequest, StreamResult, spawn_resolver,
-    spawn_stream_worker,
-};
 use crate::core::types::{
     AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RequestId,
     SortDir, SortField, SourceTab, TrackId, TrackMeta, TrackSource, TransportState,
 };
-use crate::core::ytm::model::YtmItem;
-use crate::core::ytm::worker::{CatalogRequest, CatalogResponse};
 use crate::core::{audio::eq::EqSettings, discord_rpc::DiscordPresence};
 use crate::ui::hitboxes::HitboxRegistry;
 use crate::ui::settings::SettingsState;
@@ -109,16 +100,10 @@ pub struct App {
 
     pub queue: QueueState,
     transport: Transport,
-    pub ytm: YtmState,
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
     savers: crate::core::autosave::Savers,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
-    catalog_tx: Sender<CatalogRequest>,
-    catalog_rx: Receiver<CatalogResponse>,
-    resolve_tx: Sender<ResolveRequest>,
-    prefetch_tx: Sender<ResolveRequest>,
-    resolve_rx: Receiver<ResolveResponse>,
     pending_stream_meta: Option<TrackMeta>,
 
     pub active_tab: SourceTab,
@@ -133,8 +118,6 @@ pub struct App {
     pub settings: SettingsState,
     pub pending_device: Option<PendingDevice>,
 
-    pub stream_req_tx: Sender<StreamRequest>,
-    pub stream_res_rx: Receiver<StreamResult>,
     pub stream_now_playing: Option<TrackMeta>,
     discord: DiscordPresence,
 
@@ -184,17 +167,12 @@ impl App {
         app.refresh_discord();
         app.terminal_compatibility = terminal_compatibility;
         app.library_startup = library_startup;
-        app.ytm.capabilities.checking = app
-            .stream_req_tx
-            .try_send(StreamRequest::YtProbeHelper)
-            .is_ok();
         app.config_save_error = config_error;
         app.local.download_dir = Some(crate::config::app_data_dir().join("downloads"));
         app.local.cache_path = Some(library_cache_path());
         app.playlists = playlists::PlaylistState::load(
             crate::config::app_data_dir().join("imported-playlists.json"),
         );
-        app.restore_ytm_account();
         app.initialize_active_tab();
         Ok(app)
     }
@@ -233,13 +211,8 @@ impl App {
         let snapshot = audio.snapshot();
         let (art_req_tx, art_res_rx) = spawn_art_worker();
         let (lyrics_req_tx, lyrics_res_rx) = spawn_lyrics_worker();
-        let (stream_req_tx, stream_res_rx) = spawn_stream_worker();
-        let (catalog_tx, catalog_rx) = crate::core::ytm::worker::spawn();
         let (sc_req_tx, sc_res_rx) =
             crate::core::sc::worker::spawn_sc_worker(crate::config::app_data_dir());
-        let (resolve_results, resolve_rx) = crossbeam_channel::bounded(16);
-        let resolve_tx = spawn_resolver("ytm-resolve", resolve_results.clone());
-        let prefetch_tx = spawn_resolver("ytm-prefetch", resolve_results);
         Self {
             saved_config: config.clone(),
             zen_hands: config.zen_hands,
@@ -247,7 +220,6 @@ impl App {
             view_mode: Self::configured_view(&config),
             local: LocalState::new(config.local_view),
             playlists: playlists::PlaylistState::default(),
-            ytm: YtmState::new(config.ytm_player_view),
             sc: ScState::default(),
             sc_req_tx,
             sc_res_rx,
@@ -285,11 +257,6 @@ impl App {
             list_scroll: 0,
             queue: QueueState::default(),
             transport: Transport::default(),
-            catalog_tx,
-            catalog_rx,
-            resolve_tx,
-            prefetch_tx,
-            resolve_rx,
             pending_stream_meta: None,
             search_focused: false,
             show_help: false,
@@ -301,8 +268,6 @@ impl App {
             audio_devices: Vec::new(),
             settings: SettingsState::default(),
             pending_device: None,
-            stream_req_tx,
-            stream_res_rx,
             stream_now_playing: None,
             discord: DiscordPresence::default(),
             status_msg: None,
@@ -328,9 +293,6 @@ impl App {
         let (_, analysis) = ringbuf::HeapRb::new(16384).split();
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis, 48_000));
         app.test_config = ConfigTestTarget::InMemory;
-        app.catalog_tx = crossbeam_channel::bounded(1).0;
-        app.resolve_tx = crossbeam_channel::bounded(1).0;
-        app.prefetch_tx = crossbeam_channel::bounded(1).0;
         app.savers = crate::core::autosave::Savers {
             played: crossbeam_channel::bounded(1).0,
             sync: crossbeam_channel::bounded(1).0,
@@ -403,70 +365,11 @@ impl App {
         if let Ok(startup) = self.library_startup.try_recv() {
             self.finish_library_startup(startup);
         }
-        self.handle_ytm_account();
         self.poll_sc();
         self.poll_playlist_import();
         self.snapshot = self.audio.snapshot();
         self.refresh_pause_request();
-        while let Ok(response) = self.catalog_rx.try_recv() {
-            self.handle_catalog(response);
-        }
-        while let Ok(response) = self.resolve_rx.try_recv() {
-            self.handle_resolve(response);
-        }
-
-        // Downloads, helper installation and station discovery run on the auxiliary lane.
         let mut refresh_library = false;
-        while let Ok(res) = self.stream_res_rx.try_recv() {
-            match res {
-                StreamResult::YtDownload {
-                    generation,
-                    job,
-                    result,
-                } => {
-                    if self
-                        .ytm
-                        .download
-                        .as_ref()
-                        .is_some_and(|(active, _)| *active == job)
-                    {
-                        self.ytm.download = None;
-                    }
-                    if let Ok(file) = &result {
-                        refresh_library |= self.index_download(&file.path);
-                    }
-                    if generation == self.ytm.session_generation {
-                        match result {
-                            Ok(file) if file.already_present => {
-                                self.set_status(format!("Файл уже есть · {}", file.path.display()))
-                            }
-                            Ok(file) => {
-                                let message = if file.cover_missing {
-                                    "Скачано без обложки"
-                                } else {
-                                    "Скачано"
-                                };
-                                self.set_status(format!("{message} · {}", file.path.display()))
-                            }
-                            Err(message) => self.set_status(message),
-                        }
-                    }
-                }
-                StreamResult::YtHelperProbed(capabilities) => self.ytm.capabilities = capabilities,
-                StreamResult::YtHelperInstalled(capabilities) => {
-                    self.ytm.helper_installing = false;
-                    self.ytm.helper_error = None;
-                    self.ytm.capabilities = capabilities;
-                    self.ytm.playback_error = None;
-                    self.set_status("yt-dlp установлен");
-                }
-                StreamResult::YtHelperFailed(message) => {
-                    self.ytm.helper_installing = false;
-                    self.ytm.helper_error = Some(redact(&message));
-                    self.set_status(message);
-                }
-            }
-        }
         while let Ok(event) = self.savers.events.try_recv() {
             match event {
                 crate::core::autosave::SaveEvent::Status(text) => self.set_status(text),
@@ -506,9 +409,8 @@ impl App {
                     error,
                     request_id,
                     track_id,
-                    position_ms,
-                    autoplay,
-                } => self.handle_source_failed(error, request_id, track_id, position_ms, autoplay),
+                    ..
+                } => self.handle_source_failed(error, request_id, track_id),
                 AudioEvent::StreamMetadata { title } => {
                     if let Some(ref mut meta) = self.stream_now_playing
                         && self.snapshot.track_id == Some(meta.id)
@@ -630,8 +532,6 @@ impl App {
         crate::ui::lyrics_attachment::poll(self);
         self.discord.update(&self.snapshot, self.current_track());
 
-        self.refresh_prefetch_near_eof();
-        self.prefetch_mix();
         self.analyzer.update(dt_secs, is_playing);
 
         self.drain_library_events();
@@ -770,19 +670,11 @@ impl App {
     }
 
     pub fn cycle_player_view(&mut self) {
-        if self.showing_ytm() {
-            self.ytm.expanded = true;
-            self.config.ytm_player_view = true;
-            self.view_mode = Self::configured_view(&self.config);
-            self.hitboxes.invalidate();
-            self.persist_config();
-            return;
-        }
         self.set_player_view(self.view_mode.next());
     }
 
     pub fn show_split(&mut self) {
-        if self.view_mode != PlayerView::Split && !self.showing_ytm() {
+        if self.view_mode != PlayerView::Split {
             self.set_player_view(PlayerView::Split);
         }
     }
@@ -797,24 +689,10 @@ impl App {
         self.persist_config();
     }
 
-    pub fn close_ytm_player_view(&mut self) -> bool {
-        if self.active_tab == SourceTab::YouTube && self.ytm.expanded {
-            self.ytm.expanded = false;
-            self.config.ytm_player_view = false;
-            self.view_mode = PlayerView::Split;
-            self.hitboxes.invalidate();
-            self.persist_config();
-            true
-        } else {
-            false
-        }
-    }
-
     pub fn has_modal(&self) -> bool {
         self.show_settings
             || self.show_folder_picker
             || self.show_help
-            || self.ytm.account.dialog.is_some()
             || self.sc.auth_dialog.is_some()
             || self.playlists.screen.is_some()
             || self.lyrics_attachment.is_some()
@@ -924,7 +802,6 @@ impl App {
     pub fn search_field(&self) -> &TextField {
         match self.active_tab {
             SourceTab::Local => self.local.search(),
-            SourceTab::YouTube => &self.ytm.search,
             SourceTab::SoundCloud => &self.sc.search,
         }
     }
@@ -932,7 +809,6 @@ impl App {
     pub fn search_field_mut(&mut self) -> &mut TextField {
         match self.active_tab {
             SourceTab::Local => self.local.search_mut(),
-            SourceTab::YouTube => &mut self.ytm.search,
             SourceTab::SoundCloud => &mut self.sc.search,
         }
     }
@@ -951,17 +827,10 @@ impl App {
     }
 
     fn configured_view(config: &AppConfig) -> PlayerView {
-        if config.active_tab == SourceTab::YouTube && !config.ytm_player_view {
-            PlayerView::Split
-        } else {
-            config.tab_views[config.active_tab as usize]
-        }
+        config.tab_views[config.active_tab as usize]
     }
 
     fn initialize_active_tab(&mut self) {
-        if self.active_tab == SourceTab::YouTube {
-            self.start_ytm_browser();
-        }
         if self.active_tab == SourceTab::SoundCloud {
             self.init_sc_tab();
         }
@@ -971,7 +840,6 @@ impl App {
         self.search_focused = false;
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
-            SourceTab::YouTube => self.submit_ytm_search(),
             SourceTab::SoundCloud => self.submit_sc_search(),
         }
     }
@@ -979,42 +847,7 @@ impl App {
     pub fn play_current_tab_selection(&mut self) {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
-            SourceTab::YouTube => self.ytm_activate(),
             SourceTab::SoundCloud => self.sc_activate(),
-        }
-    }
-
-    pub fn download_selected_yt(&mut self) {
-        if self.active_tab != SourceTab::YouTube {
-            return;
-        }
-        if self.ytm.download.is_some() {
-            self.cancel_ytm_download();
-            self.set_status("Отменяю скачивание…");
-            return;
-        }
-        let Some(YtmItem::Track { item, .. }) = self.ytm.selected().cloned() else {
-            return;
-        };
-        let dest_dir = self.save_root();
-        let job = self.alloc_req();
-        let cancel = CancelOnDrop::default();
-        if self
-            .stream_req_tx
-            .try_send(StreamRequest::YtDownload {
-                session: self.ytm.account.session.clone(),
-                generation: self.ytm.session_generation,
-                item,
-                dest_dir,
-                job,
-                cancel: cancel.flag(),
-            })
-            .is_ok()
-        {
-            self.ytm.playback_error = None;
-            self.ytm.download = Some((job, cancel));
-        } else {
-            self.set_status("Скачивание занято. Повтори попытку");
         }
     }
 
@@ -1026,6 +859,11 @@ impl App {
             .or(self.local.download_dir.as_ref())
             .cloned()
             .unwrap_or_else(|| crate::config::app_data_dir().join("downloads"))
+    }
+
+    pub fn toggle_auto_save(&mut self) {
+        self.config.auto_save_played = !self.config.auto_save_played;
+        self.persist_config();
     }
 
     /// Mirrors SoundCloud likes and playlists into `SoundCloud/` in the music folder.
@@ -1040,44 +878,6 @@ impl App {
             self.set_status("SoundCloud: синхронизация лайков и коллекций…");
         }
     }
-
-    pub fn ytm_download_status(&self) -> Option<&'static str> {
-        self.ytm.download.as_ref().map(|(_, cancel)| {
-            if cancel.is_cancelled() {
-                "Отменяю скачивание…"
-            } else {
-                "Скачиваю аудио… [D] Отмена"
-            }
-        })
-    }
-
-    fn cancel_ytm_download(&self) {
-        if let Some((_, cancel)) = &self.ytm.download {
-            cancel.cancel();
-        }
-    }
-
-    pub fn install_yt_dlp(&mut self) {
-        if self.ytm.helper_installing
-            || self.ytm.capabilities.helper
-            || self.ytm.capabilities.checking
-        {
-            return;
-        }
-        self.ytm.playback_error = None;
-        self.ytm.helper_error = None;
-        if self
-            .stream_req_tx
-            .try_send(StreamRequest::YtInstallHelper)
-            .is_ok()
-        {
-            self.ytm.helper_installing = true;
-            self.set_status("Скачиваю официальный yt-dlp с GitHub…");
-        } else {
-            self.ytm.helper_error = Some("Установщик yt-dlp занят. Попробуй ещё раз".into());
-        }
-    }
-
 
     pub fn open_settings(&mut self) {
         self.audio_devices = list_output_devices();
@@ -1204,7 +1004,6 @@ impl App {
         self.hitboxes.invalidate();
         match self.active_tab {
             SourceTab::Local => self.move_selection(delta),
-            SourceTab::YouTube => self.ytm_move_grid(0, delta),
             SourceTab::SoundCloud => self.move_sc_selection(delta),
         }
     }
@@ -1218,7 +1017,6 @@ impl App {
                     self.play_selected();
                 }
             }
-            SourceTab::YouTube => {}
             SourceTab::SoundCloud => {
                 let idx = self.sc.scroll + row;
                 if idx < self.sc.visible_len() {
@@ -1275,18 +1073,8 @@ impl App {
     pub fn shutdown(&mut self) -> Option<&str> {
         self.discord.shutdown();
         self.scan_cancel.store(true, Ordering::Relaxed);
-        self.cancel_ytm_download();
         self.transport = transport::Transport::default();
         self.persist_config();
-        if let Some((job, _)) = &self.ytm.download {
-            let deadline = Instant::now() + std::time::Duration::from_secs(1);
-            while let Ok(result) = self.stream_res_rx.recv_deadline(deadline) {
-                if matches!(result, StreamResult::YtDownload { job: finished, .. } if finished == *job)
-                {
-                    break;
-                }
-            }
-        }
         self.audio.shutdown();
         self.config_save_error.as_deref()
     }
@@ -1377,20 +1165,16 @@ mod tests {
         app.set_library_folder(library.0.clone());
         app.switch_local_view(local::LocalView::Artists);
         app.cycle_player_view();
-        app.switch_tab(SourceTab::YouTube);
-        app.cycle_player_view();
+        app.switch_tab(SourceTab::SoundCloud);
         app.cycle_player_view();
         app.cycle_player_view();
         app.cycle_cover_mode();
         app.cycle_glyph_palette();
-        app.ytm_account_action(ytm_account::AccountAction::Save);
 
         let saved = file.read();
         assert_eq!(saved.library_roots, normalize_roots(&[&library.0]).unwrap());
-        assert!(saved.ytm_save_session);
         let (mut restored, _, _) = App::for_test(saved);
-        assert_eq!(restored.active_tab, SourceTab::YouTube);
-        assert!(!restored.showing_ytm());
+        assert_eq!(restored.active_tab, SourceTab::SoundCloud);
         assert_eq!(restored.view_mode, PlayerView::SideLyrics);
         assert_eq!(
             restored.config.cover_mode,
@@ -1400,8 +1184,6 @@ mod tests {
         restored.switch_tab(SourceTab::Local);
         assert_eq!(restored.view_mode, PlayerView::CoverLyrics);
         assert_eq!(restored.local.view, local::LocalView::Artists);
-        app.ytm_account_action(ytm_account::AccountAction::Save);
-        assert!(!file.read().ytm_save_session);
     }
 
     #[test]

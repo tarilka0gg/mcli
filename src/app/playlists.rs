@@ -1,8 +1,7 @@
 use super::App;
 use crate::core::library::imported::{ImportJob, Outcome, Resolution, Store};
 use crate::core::library::{imported, regular_file, stable_track_id};
-use crate::core::queue::{QueueSource, ytm_track_id};
-use crate::core::ytm::model::valid_video_id;
+use crate::core::queue::QueueSource;
 use crate::ui::text_input::TextField;
 use crossbeam_channel::TryRecvError;
 use std::path::PathBuf;
@@ -189,9 +188,6 @@ impl App {
                         .or_else(|| imported::local_metadata(path))
                         .map(|meta| (meta.id, QueueSource::ImportedLocal(Arc::new(meta))))
                 }
-                Resolution::YouTube(item) if valid_video_id(&item.id) => {
-                    Some((ytm_track_id(&item.id), QueueSource::Ytm(item.clone())))
-                }
                 _ => None,
             };
             if Some(row) == first && item.is_some() {
@@ -205,7 +201,7 @@ impl App {
             return;
         }
         let message = format!("Плейлист · {}", playlist.name);
-        self.start_queue(entries, start.unwrap_or(0), true, None, false);
+        self.start_queue(entries, start.unwrap_or(0), true);
         self.playlists.screen = None;
         self.hitboxes.invalidate();
         self.set_status(message);

@@ -1,8 +1,6 @@
 use crate::core::sc::model::ScTrackItem;
-use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta, YtTrackItem};
-use crate::core::ytm::model::{BrowseTarget, Continuation};
+use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta};
 use rand::seq::SliceRandom;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +16,6 @@ impl QueueEntryId {
 pub enum QueueSource {
     Local,
     ImportedLocal(Arc<TrackMeta>),
-    Ytm(YtTrackItem),
     SoundCloud(ScTrackItem),
 }
 
@@ -37,35 +34,18 @@ pub struct QueueTransition {
     pub queue_revision: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ResolveKey {
-    pub request_id: RequestId,
-    pub entry_id: QueueEntryId,
-    pub queue_revision: u64,
-    pub session_generation: u64,
-}
-
-#[derive(Debug)]
-pub struct RadioContinuation {
-    pub target: BrowseTarget,
-    pub token: Continuation,
-}
-
 #[derive(Default)]
 pub struct QueueState {
     entries: Vec<QueueEntry>,
     position: Option<usize>,
     last_id: u64,
     pub revision: u64,
-    pub continuation: Option<RadioContinuation>,
-    pub is_mix: bool,
 }
 
 impl QueueState {
     pub fn replace(&mut self, entries: Vec<(TrackId, QueueSource)>, start: usize, shuffle: bool) {
         self.entries.clear();
         self.position = (start < entries.len()).then_some(start);
-        self.continuation = None;
         self.append(entries);
         self.reshuffle(shuffle);
     }
@@ -85,10 +65,6 @@ impl QueueState {
     #[cfg(test)]
     pub fn position(&self) -> Option<usize> {
         self.position
-    }
-
-    pub fn remaining(&self) -> usize {
-        self.position.map_or(0, |pos| self.entries.len() - pos - 1)
     }
 
     pub fn entry(&self, pos: usize) -> Option<&QueueEntry> {
@@ -117,7 +93,7 @@ impl QueueState {
         let next = current + 1;
         if next < self.entries.len() {
             Some(next)
-        } else if repeat == RepeatMode::All && !self.is_mix {
+        } else if repeat == RepeatMode::All {
             Some(0)
         } else {
             None
@@ -155,20 +131,10 @@ impl QueueState {
         Some(self.current()?.original_slot)
     }
 
-    pub fn contains_track(&self, id: TrackId) -> bool {
-        self.entries.iter().any(|entry| entry.track_id == id)
-    }
-
     #[cfg(test)]
     pub fn track_ids(&self) -> Vec<TrackId> {
         self.entries.iter().map(|entry| entry.track_id).collect()
     }
-}
-
-pub fn ytm_track_id(video_id: &str) -> TrackId {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    ("ytm", video_id).hash(&mut hasher);
-    hasher.finish()
 }
 
 #[cfg(test)]
@@ -194,8 +160,6 @@ mod tests {
         assert_eq!(queue.next(RepeatMode::All, true), Some(0));
         assert_eq!(queue.next(RepeatMode::All, false), Some(0));
         assert_eq!(queue.next(RepeatMode::Off, true), None);
-        queue.is_mix = true;
-        assert_eq!(queue.next(RepeatMode::All, true), None);
     }
 
     #[test]

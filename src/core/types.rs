@@ -43,27 +43,6 @@ impl std::fmt::Debug for TrackSource {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct YtTrackItem {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub webpage_url: String,
-    pub duration_ms: Option<u64>,
-    pub thumbnail: Option<String>,
-}
-
-impl std::fmt::Debug for YtTrackItem {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("YtTrackItem")
-            .field("id", &redact(&self.id))
-            .field("title", &redact(&self.title))
-            .field("duration_ms", &self.duration_ms)
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackMeta {
     pub id: TrackId,
@@ -396,12 +375,11 @@ impl RepeatMode {
 pub enum SourceTab {
     #[default]
     Local,
-    YouTube,
     SoundCloud,
 }
 
 impl SourceTab {
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 2;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

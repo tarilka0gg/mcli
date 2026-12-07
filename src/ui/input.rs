@@ -2,7 +2,6 @@ use crate::app::App;
 use crate::app::local::LocalView;
 use crate::core::media_controls::Command;
 use crate::core::types::{PlayerView, SourceTab};
-use crate::core::ytm::model::BrowseTarget;
 use crate::ui::hitboxes::HitAction;
 use crate::ui::keymap::{command_key, is_quit_shortcut};
 use crate::ui::settings::{self, SettingsAction};
@@ -47,12 +46,6 @@ pub fn handle_event(app: &mut App, evt: Event) {
         Event::Paste(text) => {
             if let Some(dialog) = &mut app.lyrics_attachment {
                 dialog.paste(&text);
-            } else if let Some(crate::app::ytm_account::Dialog::Edit(form)) =
-                &mut app.ytm.account.dialog
-            {
-                if let Some(field) = form.field() {
-                    field.insert(&text);
-                }
             } else if let Some(crate::app::sc::ScAuthDialog::TokenInput { input, .. }) =
                 &mut app.sc.auth_dialog
             {
@@ -141,11 +134,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.ytm.account.dialog.is_some() {
-        crate::ui::ytm_account::handle_key(app, key);
-        app.hitboxes.invalidate();
-        return;
-    }
 
 
     if app.sc.auth_dialog.is_some() {
@@ -161,7 +149,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 KeyCode::Char('c' | 'C') => Some(SettingsAction::LibraryFolder),
                 #[cfg(windows)]
                 KeyCode::Char('m' | 'M') => Some(SettingsAction::OutputMode),
-                KeyCode::Char('i' | 'I') => Some(SettingsAction::InstallHelper),
                 KeyCode::Char('a' | 'A') => Some(SettingsAction::Icons),
                 KeyCode::Enter => Some(settings::focused(app)),
                 _ => None,
@@ -239,20 +226,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
-    if app.active_tab == SourceTab::YouTube
-        && app.view_mode == PlayerView::Split
-        && let KeyCode::F(n @ 1..=4) = code
-    {
-        let sections = [
-            BrowseTarget::Home,
-            BrowseTarget::Explore,
-            BrowseTarget::Library,
-            BrowseTarget::Likes,
-        ];
-        app.ytm_section(sections[usize::from(n - 1)].clone());
-        return;
-    }
-
     if app.active_tab == SourceTab::SoundCloud && app.view_mode == PlayerView::Split {
         match code {
             KeyCode::F(n @ 1..=3) => {
@@ -267,14 +240,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
-    if app.showing_ytm() && code == KeyCode::F(6) {
-        app.retry_ytm_search_as_guest();
-        return;
-    }
-    if app.showing_ytm() && code == KeyCode::F(5) {
-        app.open_ytm_collections();
-        return;
-    }
 
     match code {
         KeyCode::Char('q') | KeyCode::Char('Q') => app.should_quit = true,
@@ -289,9 +254,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             app.search_focused = true;
         }
         KeyCode::Esc => {
-            if app.close_ytm_player_view() {
-                return;
-            }
             if app.view_mode != PlayerView::Split {
                 app.show_split();
             } else if app.active_tab == SourceTab::SoundCloud
@@ -315,7 +277,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             if app.view_mode == PlayerView::Split {
                 match app.active_tab {
                     SourceTab::Local => app.go_up_local(),
-                    SourceTab::YouTube => app.ytm_back(),
                     SourceTab::SoundCloud => app.sc_back(),
                 }
             }
@@ -340,7 +301,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             app.hitboxes.invalidate();
             match app.active_tab {
                 SourceTab::Local => app.selected_idx = 0,
-                SourceTab::YouTube => app.ytm_move_card(app.ytm.current.shelf, isize::MIN),
                 SourceTab::SoundCloud => app.sc.selected = 0,
             }
         }
@@ -350,7 +310,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 SourceTab::Local if !app.local_rows.is_empty() => {
                     app.selected_idx = app.local_rows.len() - 1;
                 }
-                SourceTab::YouTube => app.ytm_move_card(app.ytm.current.shelf, isize::MAX),
                 SourceTab::SoundCloud if app.sc.visible_len() > 0 => {
                     app.sc.selected = app.sc.visible_len() - 1;
                 }
@@ -360,8 +319,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Right => {
             if key.modifiers.contains(KeyModifiers::SHIFT) {
                 app.next_track();
-            } else if app.active_tab == SourceTab::YouTube && app.view_mode == PlayerView::Split {
-                app.ytm_move_grid(1, 0);
             } else {
                 app.seek_relative_ms(10_000);
             }
@@ -369,8 +326,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Left => {
             if key.modifiers.contains(KeyModifiers::SHIFT) {
                 app.prev_track();
-            } else if app.active_tab == SourceTab::YouTube && app.view_mode == PlayerView::Split {
-                app.ytm_move_grid(-1, 0);
             } else {
                 app.seek_relative_ms(-10_000);
             }
@@ -385,19 +340,8 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('g') | KeyCode::Char('G') => app.cycle_glyph_palette(),
         KeyCode::Char('h' | 'H') => app.toggle_zen_hands(),
         KeyCode::Char('e') | KeyCode::Char('E') => app.cycle_visualizer_mode(),
-        KeyCode::Char('m' | 'M')
-            if app.active_tab == SourceTab::YouTube && app.view_mode == PlayerView::Split =>
-        {
-            app.ytm_start_mix()
-        }
         KeyCode::Char('d') | KeyCode::Char('D') if app.active_tab == SourceTab::SoundCloud => {
             app.sync_soundcloud()
-        }
-        KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
-        KeyCode::Char('i') | KeyCode::Char('I') => {
-            if app.active_tab == SourceTab::YouTube && !app.ytm.capabilities.helper {
-                app.install_yt_dlp();
-            }
         }
         KeyCode::Char('l' | 'L') if app.active_tab == SourceTab::SoundCloud => {
             app.open_sc_auth_dialog();
@@ -405,8 +349,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('s') => app.cycle_sort(false),
         KeyCode::Char('S') => app.cycle_sort(true),
         KeyCode::Char('1') => app.switch_tab(SourceTab::Local),
-        KeyCode::Char('2') => app.switch_tab(SourceTab::YouTube),
-        KeyCode::Char('3') => app.switch_tab(SourceTab::SoundCloud),
+        KeyCode::Char('2') => app.switch_tab(SourceTab::SoundCloud),
         _ => {}
     }
 }
@@ -440,11 +383,6 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
     };
     let target = app.hitboxes.hit(point, modal).cloned();
     if modal && scroll != 0 {
-        if app.ytm.account.dialog.is_some() {
-            crate::ui::ytm_account::scroll(app, scroll);
-            app.hitboxes.invalidate();
-            return;
-        }
         if app.playlists.screen.is_some() && !app.show_folder_picker {
             app.playlists.move_selection(scroll * 3);
             app.hitboxes.invalidate();
@@ -472,7 +410,6 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         match target.action {
             HitAction::Volume => app.adjust_volume(-0.05 * scroll as f32),
             HitAction::TrackList => app.move_active_list(scroll * 3),
-            HitAction::YtmCard(..) => app.ytm_move_grid(0, scroll),
             _ => {}
         }
         app.hitboxes.invalidate();
@@ -505,47 +442,8 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             HitAction::PlayFolder => app.play_local_folder(),
             HitAction::Playlists(action) => super::playlists::activate(app, action),
             HitAction::Search => app.search_focused = true,
-            HitAction::YtmWave => app.ytm_play_wave(),
-            HitAction::YtmCollections => app.open_ytm_collections(),
-            HitAction::YtmOpenSettings => app.open_settings(),
-            HitAction::YtmGuestSearch => app.retry_ytm_search_as_guest(),
-            HitAction::YtmCollectionAction(action) => {
-                crate::ui::ytm_account::click_collection(app, action)
-            }
-            HitAction::YtmDialogField(index) => crate::ui::ytm_account::click_field(app, index),
-            HitAction::YtmDialogSubmit => {
-                if matches!(
-                    app.ytm.account.dialog,
-                    Some(crate::app::ytm_account::Dialog::ConfirmBrowser { .. })
-                ) {
-                    app.confirm_browser_import();
-                } else {
-                    app.submit_ytm_dialog();
-                }
-            }
-            HitAction::YtmDialogCancel => app.cancel_ytm_dialog(),
-            HitAction::YtmBack => app.ytm_back(),
-            HitAction::YtmCard(shelf, card) => {
-                app.ytm_focus_card(shelf, card);
-                app.ytm_activate();
-            }
-            HitAction::YtmMood(index) => app.ytm_mood(index),
-            HitAction::YtmMoodScroll(delta) => {
-                app.ytm.current.mood_scroll = app
-                    .ytm
-                    .current
-                    .mood_scroll
-                    .saturating_add_signed(delta)
-                    .min(app.ytm.moods().len().saturating_sub(1));
-                app.hitboxes.invalidate();
-            }
             HitAction::Sort => app.cycle_sort(false),
             HitAction::TrackList => app.click_active_list_row(usize::from(point.y - target.rect.y)),
-            HitAction::Volume if app.showing_ytm() => {
-                let fraction = f32::from(point.x - target.rect.x)
-                    / f32::from(target.rect.width.saturating_sub(1).max(1));
-                app.adjust_volume(fraction - app.config.volume);
-            }
             HitAction::Volume | HitAction::SettingsViewport => {}
         }
     }
@@ -618,54 +516,16 @@ mod tests {
     }
 
     #[test]
-    fn source_switch_restores_the_youtube_browser_or_player_view() {
-        let (mut app, _, _) = App::for_test(AppConfig::default());
-        press(&mut app, KeyCode::Tab);
-        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
-
-        press(&mut app, KeyCode::Char('2'));
-        assert!(app.showing_ytm());
-        press(&mut app, KeyCode::Tab);
-        assert!(!app.showing_ytm());
-        assert_eq!(app.view_mode, PlayerView::Split);
-
-        press(&mut app, KeyCode::Char('1'));
-        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
-        press(&mut app, KeyCode::Char('2'));
-        assert!(!app.showing_ytm());
-        assert_eq!(app.view_mode, PlayerView::Split);
-
-        press(&mut app, KeyCode::Tab);
-        press(&mut app, KeyCode::Char('3'));
-        assert_eq!(app.view_mode, PlayerView::Split);
-        press(&mut app, KeyCode::Char('2'));
-        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
-
-        press(&mut app, KeyCode::Char('2'));
-        assert!(!app.showing_ytm());
-        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
-        press(&mut app, KeyCode::Esc);
-        assert!(app.showing_ytm());
-        press(&mut app, KeyCode::Tab);
-        assert_eq!(app.view_mode, PlayerView::CoverLyrics);
-    }
-
-    #[test]
     fn repeated_source_keys_keep_the_current_list_search_and_layout() {
         let (mut app, _, _) = App::for_test(AppConfig::default());
         for (key, tab) in [
             ('1', SourceTab::Local),
-            ('2', SourceTab::YouTube),
-            ('3', SourceTab::SoundCloud),
+            ('2', SourceTab::SoundCloud),
         ] {
             press(&mut app, KeyCode::Char(key));
             press(&mut app, KeyCode::Tab);
-            if tab == SourceTab::YouTube {
-                press(&mut app, KeyCode::Tab);
-            }
             app.search_field_mut().set("fixture search");
             app.selected_idx = 7;
-            app.ytm.current.grid_scroll = 3;
             for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
                 handle_event(
                     &mut app,
@@ -680,7 +540,6 @@ mod tests {
             assert_eq!(app.view_mode, PlayerView::CoverLyrics);
             assert_eq!(app.search_field().as_str(), "fixture search");
             assert_eq!(app.selected_idx, 7);
-            assert_eq!(app.ytm.current.grid_scroll, 3);
             app.search_focused = true;
             app.switch_tab(tab);
             assert!(app.search_focused);

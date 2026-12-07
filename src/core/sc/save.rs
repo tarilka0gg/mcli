@@ -2,7 +2,7 @@
 
 use super::api::{ResolvedScAudio, ScApi};
 use super::model::{ScPlaylist, ScTrackItem};
-use crate::core::stream::download_tags::{Tags, front_cover, write_tags};
+use crate::core::stream::tags::{Tags, front_cover, write_tags};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -295,7 +295,7 @@ mod tests {
             .iter()
             .map(|track| {
                 let path = dir.join(format!("{}.mp3", file_stem(track)));
-                fs::write(&path, crate::core::stream::download_tags::tests::MP3).unwrap();
+                fs::write(&path, crate::core::stream::tags::tests::MP3).unwrap();
                 (path, *track)
             })
             .collect();

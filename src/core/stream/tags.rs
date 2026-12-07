@@ -1,35 +1,13 @@
-use crate::core::library::sanitize_text;
-use crate::core::types::YtTrackItem;
-use crate::core::ytm::thumbnails;
+//! Tags and front covers for saved tracks.
+
 use image::{DynamicImage, ImageFormat};
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
-use serde::Deserialize;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
-// Keep the helper's stdout small and omit stream URLs, cookies and headers.
-pub(super) const PRINT: &str = "after_move:%(.{filepath,title,track,artist,artists,creator,uploader,album,release_year,release_date,upload_date,thumbnail})j";
-
-#[derive(Deserialize)]
-pub(super) struct DownloadInfo {
-    pub filepath: PathBuf,
-    title: Option<String>,
-    track: Option<String>,
-    artist: Option<String>,
-    artists: Option<Vec<String>>,
-    creator: Option<String>,
-    uploader: Option<String>,
-    album: Option<String>,
-    release_year: Option<u32>,
-    release_date: Option<String>,
-    upload_date: Option<String>,
-    thumbnail: Option<String>,
-}
+use std::path::Path;
 
 #[derive(Default)]
 pub(crate) struct Tags {
@@ -41,78 +19,8 @@ pub(crate) struct Tags {
     pub(crate) album_artist: Option<String>,
 }
 
-fn first_text(candidates: &[Option<&str>]) -> String {
-    candidates
-        .iter()
-        .flatten()
-        .map(|value| sanitize_text(value))
-        .find(|value| !value.is_empty() && value != "NA")
-        .unwrap_or_default()
-}
-
-impl DownloadInfo {
-    fn tags(&self, item: &YtTrackItem) -> Tags {
-        let catalog_title = (!item.title.starts_with("YouTube · ")).then_some(item.title.as_str());
-        let catalog_artist = (item.artist != "YouTube Music").then_some(item.artist.as_str());
-        let artists = self.artists.as_ref().map(|names| names.join(", "));
-        let year = self
-            .release_year
-            .filter(|year| (1000..=9999).contains(year))
-            .or_else(|| {
-                [self.release_date.as_deref(), self.upload_date.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|date| date.get(..4)?.parse::<u32>().ok())
-                    .find(|year| (1000..=9999).contains(year))
-            });
-        Tags {
-            title: first_text(&[self.track.as_deref(), catalog_title, self.title.as_deref()]),
-            artist: first_text(&[
-                self.artist.as_deref(),
-                artists.as_deref(),
-                catalog_artist,
-                self.creator.as_deref(),
-                self.uploader.as_deref(),
-            ]),
-            album: first_text(&[self.album.as_deref()]),
-            year,
-            track: None,
-            album_artist: None,
-        }
-    }
-
-    pub(super) fn write_to(
-        &self,
-        path: &Path,
-        item: &YtTrackItem,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<bool, String> {
-        static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-        let cover = [item.thumbnail.as_deref(), self.thumbnail.as_deref()]
-            .into_iter()
-            .enumerate()
-            .find_map(|(index, url)| {
-                let url = url?;
-                if cancelled() || index == 1 && item.thumbnail.as_deref() == Some(url) {
-                    return None;
-                }
-                let bytes = thumbnails::download(AGENT.get_or_init(thumbnails::agent), url)?;
-                front_cover(bytes)
-            });
-        if cancelled() {
-            return Err(super::youtube_helper::HelperError::Cancelled
-                .message()
-                .into());
-        }
-        let has_cover = cover.is_some();
-        let tags = self.tags(item);
-        write_tags(path, &tags, cover).map_err(|_| "Не удалось записать теги в скачанный файл")?;
-        Ok(has_cover)
-    }
-}
-
 pub(crate) fn front_cover(bytes: Vec<u8>) -> Option<Picture> {
-    let image = thumbnails::decode_image(&bytes)?;
+    let image = image::load_from_memory(&bytes).ok()?;
     let bytes = match image::guess_format(&bytes).ok()? {
         ImageFormat::Jpeg | ImageFormat::Png => bytes,
         // MP4 cover atoms support JPEG/PNG. Convert WebP for all containers.
@@ -171,7 +79,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::core::art::load_embedded_picture;
     use crate::core::library::{inspect_file, tests::TestLibrary};
-    use crate::core::ytm::model::{YtmItem, track};
     use image::{Rgb, RgbImage};
     use std::collections::HashMap;
 
@@ -180,7 +87,6 @@ pub(crate) mod tests {
     const OPUS: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.opus");
     const OGG: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.ogg");
     const FLAC: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.flac");
-    const WEBM: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.webm");
     const COLOR: [u8; 3] = [230, 120, 40];
 
     fn cover_bytes(format: ImageFormat) -> Vec<u8> {
@@ -190,20 +96,6 @@ pub(crate) mod tests {
             .write_to(&mut bytes, format)
             .unwrap();
         bytes.into_inner()
-    }
-
-    fn item(artist: &str) -> YtTrackItem {
-        let YtmItem::Track { item, .. } = track(
-            "ExampleId01",
-            "Из каталога".into(),
-            artist.into(),
-            None,
-            None,
-            None,
-        ) else {
-            unreachable!()
-        };
-        item
     }
 
     #[test]
@@ -217,16 +109,12 @@ pub(crate) mod tests {
             track: None,
             album_artist: None,
         };
-        let downloaded = fixture.file("source.webm", WEBM);
-        let converted = fixture.0.join("from-webm.opus");
-        super::super::opus_remux::webm_to_ogg(&downloaded, &converted, &|| false).unwrap();
         let paths = [
             fixture.file("source.mp3", MP3),
             fixture.file("source.m4a", M4A),
             fixture.file("source.opus", OPUS),
             fixture.file("source.ogg", OGG),
             fixture.file("source.flac", FLAC),
-            converted,
         ];
         for path in paths {
             let cover = front_cover(cover_bytes(ImageFormat::Png)).unwrap();
@@ -260,27 +148,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn unavailable_cover_still_writes_text_from_helper_and_catalog() {
-        let fixture = TestLibrary::new();
-        let path = fixture.file("test.mp3", MP3);
-        let info: DownloadInfo = serde_json::from_value(serde_json::json!({
-            "filepath": path, "title": "Video title", "track": "Song title",
-            "artists": ["Artist One", "Artist Two"], "album": "Record",
-            "release_date": "20231005", "upload_date": "20240101",
-            "thumbnail": "http://example.test/unavailable"
-        }))
-        .unwrap();
-        assert!(
-            !info
-                .write_to(&path, &item("Artist fallback"), &|| false)
-                .unwrap()
-        );
-        let meta = inspect_file(&path, &HashMap::new()).unwrap();
-        assert_eq!(meta.title, "Song title");
-        assert_eq!(meta.artist, "Artist One, Artist Two");
-        assert_eq!(meta.album, "Record");
-        assert_eq!(meta.year, Some(2023));
-        assert!(load_embedded_picture(&path).is_none());
+    fn invalid_cover_bytes_are_rejected() {
         assert!(front_cover(b"invalid image".to_vec()).is_none());
     }
 

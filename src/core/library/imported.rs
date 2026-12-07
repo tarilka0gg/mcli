@@ -3,12 +3,8 @@ mod sources;
 use super::{inspect_file, is_supported_audio, regular_file, sanitize_text};
 use crate::config::{atomic_write, lock_atomic_write};
 use crate::core::diagnostics::redact;
-use crate::core::stream::youtube::CancelOnDrop;
-use crate::core::types::{TrackMeta, TrackSource, YtTrackItem};
-use crate::core::ytm::{
-    innertube::{self, MusicApi},
-    model::{BrowseTarget, YtmItem, YtmShelfStatus, valid_video_id},
-};
+use crate::core::stream::CancelOnDrop;
+use crate::core::types::{TrackMeta, TrackSource};
 use crossbeam_channel::{Receiver, bounded};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -16,7 +12,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+
 
 const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024;
 const VERSION: u32 = 1;
@@ -43,7 +39,8 @@ impl OriginalTrack {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Resolution {
     Local(PathBuf),
-    YouTube(YtTrackItem),
+    /// Matched to YouTube Music by an older release; no longer playable.
+    YouTube(serde_json::Value),
     Missed(String),
 }
 
@@ -74,7 +71,6 @@ impl ImportedPlaylist {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub local: usize,
-    pub youtube: usize,
     pub missed: usize,
 }
 
@@ -82,13 +78,12 @@ impl Counts {
     fn record(&mut self, resolution: &Resolution) {
         match resolution {
             Resolution::Local(_) => self.local += 1,
-            Resolution::YouTube(_) => self.youtube += 1,
-            Resolution::Missed(_) => self.missed += 1,
+            Resolution::YouTube(_) | Resolution::Missed(_) => self.missed += 1,
         }
     }
 
     pub fn total(self) -> usize {
-        self.local + self.youtube + self.missed
+        self.local + self.missed
     }
 }
 
@@ -222,41 +217,13 @@ fn run(
     };
 
     let index = LocalMatches::new(local);
-    let agent = innertube::agent();
-    let api = MusicApi::new(&agent, None, cancelled);
-    let mut previous_search = None::<Instant>;
-    let mut limited = false;
-    let mut searched = HashMap::<_, Resolution>::new();
     let mut entries = Vec::with_capacity(source.tracks.len());
     for (original, skip) in source.tracks {
         if cancelled.load(Ordering::Acquire) {
             return Outcome::Cancelled;
         }
-        let resolution = resolve(&original, skip, &index, |track| {
-            let query = format!("{} {}", track.artist, track.title)
-                .trim()
-                .to_owned();
-            let key = (query.clone(), track.duration_ms);
-            if let Some(resolution) = searched.get(&key) {
-                return Some(resolution.clone());
-            }
-            if limited {
-                return Some(search_failure(&YtmShelfStatus::RateLimited));
-            }
-            if let Some(previous) = previous_search {
-                while previous.elapsed() < Duration::from_millis(350) {
-                    if cancelled.load(Ordering::Acquire) {
-                        return None;
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            }
-            previous_search = Some(Instant::now());
-            let response = api.page(&BrowseTarget::Search(query), None);
-            limited = matches!(response, Err(YtmShelfStatus::RateLimited));
-            let result = ytm_resolution(track, response);
-            searched.insert(key, result.clone());
-            Some(result)
+        let resolution = resolve(&original, skip, &index, |_| {
+            Some(Resolution::Missed("Not found in the local library".into()))
         });
         let Some(resolution) = resolution else {
             return Outcome::Cancelled;
@@ -390,65 +357,16 @@ fn resolve(
     search(track)
 }
 
-fn ytm_score(track: &OriginalTrack, candidate: &YtTrackItem) -> Option<i32> {
-    let title = normalized(&track.title);
-    if title.is_empty() || title != normalized(&candidate.title) || !valid_video_id(&candidate.id) {
-        return None;
-    }
-    let artist = artist_score(&track.artist, &candidate.artist)?;
-    let duration = match (track.duration_ms, candidate.duration_ms) {
-        (Some(expected), Some(actual)) => {
-            let difference = expected.abs_diff(actual);
-            if difference > (expected / 10).clamp(10_000, 30_000) {
-                return None;
-            }
-            31 - (difference / 1000) as i32
-        }
-        _ => 0,
-    };
-    Some(artist + duration)
-}
-
-fn ytm_resolution(
-    track: &OriginalTrack,
-    response: Result<crate::core::ytm::model::YtmPage, YtmShelfStatus>,
-) -> Resolution {
-    let mut best = None;
-    let mut best_score = i32::MIN;
-    match response {
-        Ok(page) => {
-            for item in page.shelves.into_iter().flat_map(|shelf| shelf.items) {
-                if let YtmItem::Track { item, .. } = item
-                    && let Some(score) = ytm_score(track, &item)
-                    && score > best_score
-                {
-                    best_score = score;
-                    best = Some(item);
-                }
-            }
-        }
-        Err(YtmShelfStatus::Empty) => {}
-        Err(status) => return search_failure(&status),
-    }
-    best.map(Resolution::YouTube)
-        .unwrap_or_else(|| Resolution::Missed("Не найден локально и в YouTube Music".into()))
-}
-
-fn search_failure(status: &YtmShelfStatus) -> Resolution {
-    let message = status.message().unwrap_or("YouTube Music недоступен");
-    Resolution::Missed(format!("Ошибка поиска · {}", redact(message)))
-}
-
 pub fn local_metadata(path: &Path) -> Option<TrackMeta> {
     is_supported_audio(path)
         .then(|| inspect_file(path, &HashMap::new()))
         .flatten()
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::library::tests::TestLibrary;
-    use crate::core::ytm::model::{YtmPage, YtmShelf, track};
 
     fn original(artist: &str, title: &str) -> OriginalTrack {
         OriginalTrack {
@@ -470,7 +388,7 @@ mod tests {
         let index = LocalMatches::new(&items);
         let query = original("  QUEEN ", "Under... PrEsSuRe");
         let resolution =
-            resolve(&query, None, &index, |_| panic!("unexpected YTM request")).unwrap();
+            resolve(&query, None, &index, |_| panic!("unexpected fallback")).unwrap();
         assert!(
             matches!(resolution, Resolution::Local(path) if by_name.source == TrackSource::Local(path.clone()))
         );
@@ -479,39 +397,14 @@ mod tests {
             ..query
         };
         let resolution =
-            resolve(&query, None, &index, |_| panic!("unexpected YTM request")).unwrap();
+            resolve(&query, None, &index, |_| panic!("unexpected fallback")).unwrap();
         assert!(matches!(resolution, Resolution::Local(path) if by_path == path));
         assert!(index.find(&original("", "Under Pressure")).is_none());
     }
 
     #[test]
-    fn youtube_match_checks_artist_title_and_duration_and_keeps_miss_reasons() {
+    fn skipped_tracks_keep_their_reason() {
         let original = original("Artist, Guest", "Song!");
-        let candidate = |video: &str, title: &str, artist: &str, duration| {
-            track(video, title.into(), artist.into(), duration, None, None)
-        };
-        let fake = candidate("ExampleId00", "Song", "Different artist", Some(180_000));
-        let wrong_title = candidate("ExampleId01", "A different song", "Artist", Some(180_000));
-        let wrong_duration = candidate("ExampleId02", "Song", "Artist", Some(240_000));
-        let unstamped = candidate("ExampleId03", "Song", "Artist", None);
-        let close = candidate("ExampleId04", "Song", "Artist", Some(180_550));
-        let page = YtmPage {
-            shelves: vec![YtmShelf {
-                title: "Songs".into(),
-                items: vec![fake, wrong_title, wrong_duration, unstamped, close],
-                continuation: None,
-            }],
-            ..YtmPage::default()
-        };
-        assert!(
-            matches!(ytm_resolution(&original, Ok(page)), Resolution::YouTube(item) if item.id == "ExampleId04")
-        );
-        assert!(
-            matches!(ytm_resolution(&original, Err(YtmShelfStatus::Empty)), Resolution::Missed(message) if message.contains("Не найден"))
-        );
-        assert!(
-            matches!(ytm_resolution(&original, Err(YtmShelfStatus::RateLimited)), Resolution::Missed(message) if message.contains("Ошибка поиска") && message.contains("ограничил"))
-        );
         let preserved = resolve(
             &original,
             Some("Пропуск источника".into()),
@@ -523,9 +416,6 @@ mod tests {
     }
 
     fn playlist(name: &str, track: &Path) -> ImportedPlaylist {
-        let YtmItem::Track { item, .. } = track_example() else {
-            unreachable!()
-        };
         ImportedPlaylist {
             name: name.into(),
             entries: vec![
@@ -535,7 +425,7 @@ mod tests {
                 },
                 ImportedEntry {
                     original: original("Artist", "Song"),
-                    resolution: Resolution::YouTube(item),
+                    resolution: Resolution::YouTube(serde_json::json!({"id": "ExampleId01"})),
                 },
                 ImportedEntry {
                     original: original("Original", "Not found"),
@@ -544,17 +434,6 @@ mod tests {
             ],
             note: Some("Примечание источника".into()),
         }
-    }
-
-    fn track_example() -> YtmItem {
-        track(
-            "ExampleId01",
-            "Song".into(),
-            "Artist".into(),
-            Some(180_200),
-            None,
-            None,
-        )
     }
 
     #[test]
@@ -578,15 +457,14 @@ mod tests {
                 playlist.counts(),
                 Counts {
                     local: 1,
-                    youtube: 1,
-                    missed: 1
+                    missed: 2
                 }
             );
             assert!(
                 matches!(&playlist.entries[0].resolution, Resolution::Local(saved) if saved == &local)
             );
             assert!(
-                matches!(&playlist.entries[1].resolution, Resolution::YouTube(item) if item.id == "ExampleId01")
+                matches!(&playlist.entries[1].resolution, Resolution::YouTube(item) if item["id"] == "ExampleId01")
             );
             assert!(
                 matches!(&playlist.entries[2].resolution, Resolution::Missed(reason) if reason == "Нет совпадения")

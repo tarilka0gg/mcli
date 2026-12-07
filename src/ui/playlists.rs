@@ -72,8 +72,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
 
 fn summary(total: usize, counts: Counts) -> String {
     format!(
-        "Всего {total}  ·  Локально {}  ·  YouTube Music {}  ·  Пропуски {}",
-        counts.local, counts.youtube, counts.missed
+        "Всего {total}  ·  Локально {}  ·  Пропуски {}",
+        counts.local, counts.missed
     )
 }
 
@@ -98,11 +98,7 @@ fn resolution(entry: &ImportedEntry) -> (&str, Color, String) {
             Color::Green,
             redact(&crate::core::library::index::path_label(path)),
         ),
-        Resolution::YouTube(item) => (
-            "YouTube",
-            Color::Cyan,
-            redact(&format!("{} · {}", item.artist, item.title)),
-        ),
+        Resolution::YouTube(_) => ("Пропуск", Color::Yellow, "YouTube Music".into()),
         Resolution::Missed(reason) => ("Пропуск", Color::Yellow, redact(reason)),
     }
 }

@@ -1,5 +1,4 @@
 use crate::app::local::LocalView;
-use crate::app::ytm_account::CollectionAction;
 use crate::core::types::SourceTab;
 use crate::ui::settings::SettingsAction;
 use ratatui::layout::{Position, Rect};
@@ -33,18 +32,6 @@ pub enum HitAction {
     PlayFolder,
     Playlists(crate::ui::playlists::Action),
     Search,
-    YtmWave,
-    YtmCollections,
-    YtmOpenSettings,
-    YtmGuestSearch,
-    YtmCollectionAction(CollectionAction),
-    YtmDialogField(usize),
-    YtmDialogSubmit,
-    YtmDialogCancel,
-    YtmBack,
-    YtmCard(usize, usize),
-    YtmMood(usize),
-    YtmMoodScroll(isize),
     Sort,
     TrackList,
     SettingsViewport,
@@ -127,6 +114,7 @@ impl HitboxRegistry {
         self.hit(self.pointer?, modal).map(|target| &target.action)
     }
 
+    #[cfg(test)]
     pub fn target(&self, action: &HitAction) -> Option<&HitTarget> {
         self.targets.iter().find(|target| &target.action == action)
     }

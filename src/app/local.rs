@@ -646,26 +646,19 @@ mod tests {
     use crate::core::library::{ScanBatch, tests::TestLibrary};
     use std::fs;
 
-    fn finish_download(app: &mut App, path: &Path, already_present: bool, generation: u64) {
-        use crate::core::stream::youtube::{DownloadedFile, StreamResult};
-        let (results, receiver) = bounded(1);
-        app.stream_res_rx = receiver;
-        results
-            .send(StreamResult::YtDownload {
-                generation,
-                job: 1,
-                result: Ok(DownloadedFile {
-                    path: path.canonicalize().unwrap(),
-                    already_present,
-                    cover_missing: false,
-                }),
-            })
+    fn finish_download(app: &mut App, path: &Path) {
+        let (events, receiver) = bounded(1);
+        app.savers.events = receiver;
+        events
+            .send(crate::core::autosave::SaveEvent::Saved(
+                path.canonicalize().unwrap(),
+            ))
             .unwrap();
         app.tick(0.0);
     }
 
     #[test]
-    fn finished_youtube_download_refreshes_the_library_without_leaving_the_current_folder() {
+    fn saved_track_refreshes_the_library_without_leaving_the_current_folder() {
         let fixture = TestLibrary::new();
         let existing = fixture.track("Mix/Existing.mp3");
         let (mut app, _, _) = App::for_test(AppConfig::default());
@@ -675,19 +668,16 @@ mod tests {
         app.switch_local_view(LocalView::Folders);
         app.enter_local(LocalLocation::Folder(fixture.0.join("Mix")));
 
-        app.switch_tab(SourceTab::YouTube);
+        app.switch_tab(SourceTab::SoundCloud);
         let downloaded = fixture.track("Downloaded.m4a");
-        let also_downloaded = fixture.track("Also downloaded.webm");
-        for (generation, track) in [
-            (app.ytm.session_generation, &downloaded),
-            (app.ytm.session_generation - 1, &also_downloaded),
-        ] {
+        let also_downloaded = fixture.track("Also downloaded.opus");
+        for track in [&downloaded, &also_downloaded] {
             let TrackSource::Local(path) = &track.source else {
                 unreachable!()
             };
-            finish_download(&mut app, path, false, generation);
+            finish_download(&mut app, path);
         }
-        assert_eq!(app.active_tab, SourceTab::YouTube);
+        assert_eq!(app.active_tab, SourceTab::SoundCloud);
         assert!(!app.scanning);
         app.switch_tab(SourceTab::Local);
 
@@ -718,8 +708,7 @@ mod tests {
         app.audio.set_test_state(TransportState::Playing);
         let queue = app.queue.track_ids();
         let download = fixture.file("Mix Gamma.m4a", b"");
-        let generation = app.ytm.session_generation;
-        finish_download(&mut app, &download, false, generation);
+        finish_download(&mut app, &download);
         assert_eq!(app.active_tab, SourceTab::Local);
         assert_eq!(
             app.visible_ids,
@@ -737,8 +726,7 @@ mod tests {
         let fixture = TestLibrary::new();
         let (mut app, _, _) = App::for_test(AppConfig::default());
         let download = fixture.file("new-download-folder/Existing.m4a", b"");
-        let generation = app.ytm.session_generation;
-        finish_download(&mut app, &download, true, generation);
+        finish_download(&mut app, &download);
         let id = app.visible_ids[0];
         assert!(app.local_track(id).is_some());
         let selected_folder = fixture.0.join("local-folder");

@@ -1,6 +1,5 @@
 pub mod appearance;
 pub mod art_widget;
-mod compact_player;
 pub mod cover_pane;
 pub mod hitboxes;
 pub mod icons;
@@ -14,8 +13,6 @@ mod sc_view;
 pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
-mod ytm_account;
-mod ytm_view;
 pub mod zen_view;
 
 use crate::app::App;
@@ -34,24 +31,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         area,
         tab: app.active_tab,
         view: app.view_mode,
-        ytm: app.showing_ytm(),
         palette: app.requested_palette(),
     };
     let modal = app.has_modal();
     app.graphics.begin_frame(context, modal);
     let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    if app.view_mode == PlayerView::Split || app.showing_ytm() {
+    if app.view_mode == PlayerView::Split {
         draw_source_header(frame, app, header);
     }
-    if app.view_mode != PlayerView::Split || app.active_tab != SourceTab::YouTube {
-        app.ytm.thumbnails.visible(&[], &[], false);
-    }
-    if app.showing_ytm() {
-        let [content, player] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(3)]).areas(body);
-        ytm_view::draw(frame, app, content);
-        compact_player::draw(frame, app, player);
-    } else {
+    {
         let root_chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -105,9 +93,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_footer(frame, app, footer_area);
     }
 
-    if app.ytm.account.dialog.is_some() {
-        ytm_account::draw(frame, app, area);
-    } else if app.sc.auth_dialog.is_some() {
+    if app.sc.auth_dialog.is_some() {
         sc_view::draw_sc_auth_dialog(frame, app, area);
     } else if app.show_folder_picker {
         draw_folder_picker(frame, app, area);
@@ -116,7 +102,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else if app.show_settings {
         settings::draw_settings_overlay(frame, app, area);
     } else if app.show_help {
-        draw_help_overlay(frame, area, app.active_tab);
+        draw_help_overlay(frame, area);
     } else if app.playlists.screen.is_some() {
         playlists::draw(frame, app, area);
     }
@@ -129,8 +115,7 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let dim = Style::new().fg(Color::Rgb(150, 161, 181));
     let tabs = [
         (SourceTab::Local, "1 локальные", 0),
-        (SourceTab::YouTube, "2 youtube", 14),
-        (SourceTab::SoundCloud, "3 soundcloud", 26),
+        (SourceTab::SoundCloud, "2 soundcloud", 14),
     ];
     for (tab, label, offset) in tabs {
         let rect = Rect::new(
@@ -154,12 +139,6 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let count = match app.active_tab {
         SourceTab::Local if app.scanning => format!("Скан: {}…", app.scanned_count),
         SourceTab::Local => app.visible_ids.len().to_string(),
-        SourceTab::YouTube
-            if app.ytm.current.status == crate::core::ytm::model::YtmShelfStatus::Loading =>
-        {
-            "Загрузка…".into()
-        }
-        SourceTab::YouTube => app.ytm.current.grid_len().to_string(),
         SourceTab::SoundCloud if app.sc.is_busy() => "Загрузка…".into(),
         SourceTab::SoundCloud => app.sc.visible_len().to_string(),
     };
@@ -248,7 +227,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(text), area);
 }
 
-fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
+fn draw_help_overlay(frame: &mut Frame, area: Rect) {
     let popup = centered_rect(64, 68, area);
     frame.render_widget(Clear, popup);
     let rule = "─".repeat(popup.width as usize);
@@ -262,11 +241,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from(Span::styled("  term-player — управление", key)),
         Line::from(Span::styled(&rule, dim)),
         Line::from(""),
-        if tab == SourceTab::YouTube {
-            Line::from("  F1–F4  Главная / Навигатор / Библиотека / Лайки")
-        } else {
-            Line::from("  1–3               локальные / YouTube / SoundCloud")
-        },
+        Line::from("  1–2               локальные / SoundCloud"),
         Line::from("  enter / 2×клик    воспроизвести выбранный трек"),
         Line::from("  space             пауза / продолжить"),
         Line::from("  ← / →             перемотка −10с / +10с (или клик по полосе)"),
@@ -279,11 +254,11 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  s / shift+s       сменить сортировку / направление"),
         Line::from("  z / r             перемешивание / повтор"),
         Line::from("  tab / f           сменить вид плеера"),
-        Line::from("  esc               Split / каталог YouTube Music"),
+        Line::from("  esc               вернуться к списку"),
         Line::from("  клик по «вид»     сменить вид плеера"),
         Line::from("  v / g / e         обложка · ASCII/Pixel/HD · визуализатор"),
         Line::from("  h / р              руки в Zen с обложкой по центру"),
-        Line::from("  d / i             скачать с youtube (в soundcloud: лайки и коллекции) / установить yt-dlp"),
+        Line::from("  d                 в soundcloud: скачать лайки и коллекции"),
         #[cfg(windows)]
         Line::from("  o                 настройки (выбор ЦАП / WASAPI Shared & Exclusive)"),
         #[cfg(target_os = "linux")]
@@ -356,7 +331,7 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  enter: открыть папку · ↑/↓: выбрать из списка · esc: закрыть (можно слушать youtube/soundcloud)",
+        "  enter: открыть папку · ↑/↓: выбрать из списка · esc: закрыть (можно слушать soundcloud)",
         dim,
     )));
     lines.push(Line::from(Span::styled(&rule, dim)));

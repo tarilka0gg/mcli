@@ -116,9 +116,8 @@ mod tests {
     }
 
     #[test]
-    fn stream_and_catalog_debug_output_omits_raw_urls_headers_and_opaque_tokens() {
-        use crate::core::types::{TrackSource, YtTrackItem};
-        use crate::core::ytm::model::{BrowseTarget, Continuation, YtmItem};
+    fn stream_debug_output_omits_raw_urls_and_headers() {
+        use crate::core::types::TrackSource;
 
         let url = "https://example.test/stream?unknown=fixture-private";
         let source = TrackSource::HttpVod {
@@ -127,27 +126,8 @@ mod tests {
             headers: vec![("Cookie".into(), "fixture-private".into())],
             cover_url: Some(url.into()),
         };
-        let track = YtTrackItem {
-            id: "VideoID1234".into(),
-            title: "Track".into(),
-            artist: "Artist".into(),
-            webpage_url: url.into(),
-            duration_ms: None,
-            thumbnail: Some(url.into()),
-        };
-        let collection = YtmItem::Collection {
-            title: "Collection".into(),
-            subtitle: "Artist".into(),
-            thumbnail: Some(url.into()),
-            target: BrowseTarget::Browse {
-                id: "fixture".into(),
-                params: Some("fixture-private".into()),
-            },
-            editable: false,
-        };
-        let continuation = Continuation("fixture-private".into());
-        let dump = format!("{source:?}, {track:?}, {collection:?}, {continuation:?}");
-        assert!(dump.contains("m4a") && dump.contains("Collection"));
+        let dump = format!("{source:?}");
+        assert!(dump.contains("m4a"));
         assert!(!dump.contains("fixture-private"));
     }
 }

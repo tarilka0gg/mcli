@@ -35,7 +35,6 @@ pub struct AppConfig {
     pub active_tab: SourceTab,
     pub tab_views: [PlayerView; SourceTab::COUNT],
     pub local_view: LocalView,
-    pub ytm_player_view: bool,
     pub zen_hands: bool,
     pub transition_particles: bool,
     pub audio_device: Option<String>,
@@ -43,8 +42,7 @@ pub struct AppConfig {
     pub equalizer: EqSettings,
     pub discord_rpc_enabled: bool,
     pub discord_rpc_client_id: String,
-    pub ytm_save_session: bool,
-    /// Save every played YouTube Music / SoundCloud track into the music folder.
+    /// Save every played SoundCloud track into the music folder.
     pub auto_save_played: bool,
     pub global_hotkeys_enabled: bool,
     pub hotkey_play_pause: String,
@@ -97,7 +95,6 @@ impl<'de> Deserialize<'de> for AppConfig {
             zen_layout,
             active_tab,
             local_view,
-            ytm_player_view,
             zen_hands,
             transition_particles,
             audio_device,
@@ -105,7 +102,6 @@ impl<'de> Deserialize<'de> for AppConfig {
             equalizer,
             discord_rpc_enabled,
             discord_rpc_client_id,
-            ytm_save_session,
             auto_save_played,
             global_hotkeys_enabled,
             hotkey_play_pause,
@@ -114,9 +110,12 @@ impl<'de> Deserialize<'de> for AppConfig {
             tray_enabled,
         );
         if let Some(serde_json::Value::Array(mut views)) = fields.remove("tab_views") {
-            // Older releases stored five tabs: Local, YouTube, Radio, Yandex, SoundCloud.
-            if views.len() == 5 {
-                views = vec![views[0].clone(), views[1].clone(), views[4].clone()];
+            // Older releases stored more tabs; keep Local and SoundCloud
+            // (five: Local, YouTube, Radio, Yandex, SoundCloud; three: Local, YouTube, SoundCloud).
+            match views.len() {
+                5 => views = vec![views[0].clone(), views[4].clone()],
+                3 => views = vec![views[0].clone(), views[2].clone()],
+                _ => {}
             }
             for (saved, value) in config.tab_views.iter_mut().zip(views) {
                 if let Ok(view) = serde_json::from_value(value) {
@@ -152,7 +151,6 @@ impl Default for AppConfig {
             active_tab: SourceTab::Local,
             tab_views: [PlayerView::Split; SourceTab::COUNT],
             local_view: LocalView::Tracks,
-            ytm_player_view: false,
             zen_hands: false,
             transition_particles: true,
             audio_device: None,
@@ -160,7 +158,6 @@ impl Default for AppConfig {
             equalizer: EqSettings::default(),
             discord_rpc_enabled: false,
             discord_rpc_client_id: String::new(),
-            ytm_save_session: false,
             auto_save_played: true,
             global_hotkeys_enabled: true,
             hotkey_play_pause: "Ctrl+Alt+Space".into(),
@@ -318,10 +315,8 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         zen_layout,
         active_tab,
         local_view,
-        ytm_player_view,
         zen_hands,
         transition_particles,
-        ytm_save_session,
         auto_save_played,
         equalizer.enabled,
         equalizer.preset,
@@ -715,7 +710,7 @@ mod tests {
         assert_eq!(config.active_tab, SourceTab::Local);
         assert_eq!(
             config.tab_views,
-            [PlayerView::CoverOnly, PlayerView::Split, PlayerView::CoverLyrics]
+            [PlayerView::CoverOnly, PlayerView::CoverLyrics]
         );
     }
 
@@ -745,7 +740,7 @@ mod tests {
         let config: AppConfig = serde_json::from_str(
             r#"{
                 "music_dir": "My Music", "cover_mode": "FutureMode", "glyph_palette": "Pixel",
-                "volume": null, "active_tab": "YouTube", "ytm_save_session": true,
+                "volume": null, "active_tab": "SoundCloud", "ytm_save_session": true,
                 "tab_views": ["CoverOnly", "FutureView"], "future_setting": {"enabled": true}
             }"#,
         )
@@ -754,16 +749,8 @@ mod tests {
         assert_eq!(config.cover_mode, CoverMode::Disc);
         assert_eq!(config.glyph_palette, GlyphPalette::Pixel);
         assert_eq!(config.volume, 0.85);
-        assert_eq!(config.active_tab, SourceTab::YouTube);
-        assert!(config.ytm_save_session);
-        assert_eq!(
-            config.tab_views,
-            [
-                PlayerView::CoverOnly,
-                PlayerView::Split,
-                PlayerView::Split,
-            ]
-        );
+        assert_eq!(config.active_tab, SourceTab::SoundCloud);
+        assert_eq!(config.tab_views, [PlayerView::CoverOnly, PlayerView::Split]);
         let serialized = serde_json::to_value(&config).unwrap();
         assert_eq!(serialized["future_setting"]["enabled"], true);
         assert!(serialized.get("music_dir").is_none());
@@ -800,9 +787,9 @@ mod tests {
         let path = dir.0.join("fresh").join("config.json");
         let baseline = AppConfig::default();
         let mut current = baseline.clone();
-        current.ytm_save_session = true;
+        current.auto_save_played = false;
         write_config_changes(&path, &baseline, &current).unwrap();
-        assert!(read_config(&path).unwrap().ytm_save_session);
+        assert!(!read_config(&path).unwrap().auto_save_played);
         let invalid = br#"{"access_token":"fixture-private-value""#;
         fs::write(&path, invalid).unwrap();
         let error = write_config_changes(&path, &baseline, &current).unwrap_err();

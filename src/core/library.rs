@@ -94,9 +94,7 @@ fn classify_entry(entry: DirEntry) -> std::io::Result<LibraryEntry> {
     Ok(if kind.is_symlink() {
         LibraryEntry::Skip
     } else if kind.is_dir() {
-        if crate::core::ytm::secrets::PrivateDir::is_temporary_directory(&path)
-            || entry.file_name() == crate::core::sc::save::STAGING
-        {
+        if entry.file_name() == crate::core::sc::save::STAGING {
             LibraryEntry::Skip
         } else {
             LibraryEntry::Directory(path)

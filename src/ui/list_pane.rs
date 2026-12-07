@@ -10,10 +10,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    if app.active_tab == SourceTab::YouTube {
-        super::ytm_view::draw(frame, app, area);
-        return;
-    }
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -33,7 +29,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     match app.active_tab {
         SourceTab::Local => draw_local(frame, app, chunks[2]),
-        SourceTab::YouTube => unreachable!(),
         SourceTab::SoundCloud => super::sc_view::draw_sc_list(frame, app, chunks[2]),
     }
 }
@@ -45,7 +40,6 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
             app.config.sort_field.label().to_lowercase(),
             app.config.sort_dir.arrow()
         ),
-        SourceTab::YouTube => unreachable!(),
         SourceTab::SoundCloud => "L: вход · F1-F3 · D: скачать всё · enter".to_string(),
     };
     let right_w = cells(&right_hint).saturating_add(1);
@@ -62,7 +56,6 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let placeholder = match app.active_tab {
         SourceTab::Local => "/ поиск в списке...",
-        SourceTab::YouTube => "/ поиск youtube или ссылка + enter...",
         SourceTab::SoundCloud => "/ поиск SoundCloud или ссылка + enter...",
     };
 

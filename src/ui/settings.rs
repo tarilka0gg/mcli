@@ -1,5 +1,4 @@
 use crate::app::App;
-use crate::app::ytm_account::AccountAction;
 use crate::core::audio::eq::{BAND_LABELS, EqPreset};
 use crate::core::discord_rpc::valid_client_id;
 use crate::core::media_controls::hotkey::HotkeyAction;
@@ -20,8 +19,7 @@ pub enum SettingsAction {
     Device(Option<String>),
     #[cfg(windows)]
     OutputMode,
-    InstallHelper,
-    YtmAccount(AccountAction),
+    AutoSave,
     PlayerView,
     Visualizer,
     CoverMode,
@@ -263,72 +261,14 @@ fn rows(app: &App) -> Vec<Row> {
         rows.push(row);
     }
 
-    rows.push(Row::section("YouTube Music и авторизация"));
-    if app.ytm.capabilities.checking {
-        rows.push(Row::info("helper", "yt-dlp · проверяю запуск…"));
-    } else if let Some(version) = &app.ytm.capabilities.helper_version {
-        rows.push(Row::info("helper", format!("yt-dlp · {version}")));
-    } else {
-        let mut row = Row::action(
-            SettingsAction::InstallHelper,
-            if app.ytm.helper_installing {
-                "yt-dlp · загружается…"
-            } else {
-                "yt-dlp · установить [I]"
-            },
-        );
-        row.pending = app.ytm.helper_installing;
-        rows.push(row);
-        if let Some(message) = &app.ytm.helper_error {
-            rows.push(Row::info("helper_error", message.clone()));
-        }
-    }
-    rows.push(Row::info(
-        "js_runtime",
-        app.ytm.capabilities.runtime.as_deref().map_or_else(
-            || {
-                if app.ytm.capabilities.checking {
-                    "JS runtime · проверяю…".to_owned()
-                } else {
-                    "JS runtime · совместимый движок не найден".to_owned()
-                }
-            },
-            |runtime| format!("JS runtime · {runtime}"),
+    rows.push(Row::section("SoundCloud"));
+    rows.push(Row::action(
+        SettingsAction::AutoSave,
+        format!(
+            "Сохранять проигранные треки · {}",
+            enabled_label(app.config.auto_save_played)
         ),
     ));
-    if app.ytm.capabilities.helper {
-        rows.push(Row::info(
-            "ejs",
-            match app.ytm.capabilities.ejs {
-                Some(true) => "yt-dlp-ejs · найден",
-                Some(false) => "yt-dlp-ejs · не найден",
-                None => "yt-dlp-ejs · не удалось проверить",
-            },
-        ));
-    }
-    rows.push(Row::info("account", app.ytm.account.session.label()));
-    for (action, label) in [
-        (AccountAction::Device, "Войти по коду"),
-        (AccountAction::BrowserCookies, "Импорт cookies из браузера"),
-        (AccountAction::CookieFile, "Импорт cookies.txt"),
-        (AccountAction::Logout, "Выйти"),
-    ] {
-        let mut row = Row::action(SettingsAction::YtmAccount(action), label);
-        row.pending = app.ytm.account.pending() && action != AccountAction::Logout;
-        rows.push(row);
-    }
-    #[cfg(unix)]
-    rows.push(Row::action(
-        SettingsAction::YtmAccount(AccountAction::Save),
-        if app.config.ytm_save_session {
-            "Сохранять сессию · да"
-        } else {
-            "Сохранять сессию · нет"
-        },
-    ));
-    if let Some(message) = app.ytm.account.status {
-        rows.push(Row::info("account_status", message));
-    }
 
     let eq = app.config.equalizer;
     rows.push(Row::section("Эквалайзер"));
@@ -487,9 +427,7 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         SettingsAction::Device(device) => app.apply_selected_device(device),
         #[cfg(windows)]
         SettingsAction::OutputMode => app.toggle_output_mode(),
-        SettingsAction::InstallHelper if !app.ytm.capabilities.helper => app.install_yt_dlp(),
-        SettingsAction::InstallHelper => {}
-        SettingsAction::YtmAccount(action) => app.ytm_account_action(action),
+        SettingsAction::AutoSave => app.toggle_auto_save(),
         SettingsAction::PlayerView => app.cycle_player_view(),
         SettingsAction::Visualizer => app.cycle_visualizer_mode(),
         SettingsAction::CoverMode => app.cycle_cover_mode(),

@@ -11,7 +11,6 @@ pub mod queue;
 pub mod sc;
 pub mod stream;
 pub mod types;
-pub mod ytm;
 
 // The legacy Android ARM target has no native 64-bit atomics in std.
 #[cfg(all(target_os = "android", not(target_has_atomic = "64")))]

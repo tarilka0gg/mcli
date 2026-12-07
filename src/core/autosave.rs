@@ -1,4 +1,4 @@
-//! Background saving: every played YouTube Music / SoundCloud track goes into
+//! Background saving: every played SoundCloud track goes into
 //! the music folder, and SoundCloud likes and playlists can be mirrored into
 //! `SoundCloud/Likes` and `SoundCloud/Playlists/<name>`.
 
@@ -8,19 +8,12 @@ use crate::core::sc::save::{
     STAGING, SaveOutcome, sanitize_file_name, save_folder_cover, save_track, write_ordered_playlist,
 };
 use crate::core::sc::secrets::ScSecretStore;
-use crate::core::types::YtTrackItem;
-use crate::core::ytm::session::Session;
 use crossbeam_channel::{Receiver, Sender};
 use std::path::PathBuf;
 
 pub const SC_FOLDER: &str = "SoundCloud";
 
 pub enum SaveJob {
-    PlayedYtm {
-        item: YtTrackItem,
-        session: Session,
-        root: PathBuf,
-    },
     PlayedSc {
         item: ScTrackItem,
         root: PathBuf,
@@ -69,19 +62,6 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
     };
     while let Ok(job) = jobs.recv() {
         match job {
-            SaveJob::PlayedYtm {
-                item,
-                session,
-                root,
-            } => match crate::core::stream::youtube::yt_download(&item, &root, &session, &|| {
-                false
-            }) {
-                Ok(file) if !file.already_present => {
-                    let _ = events.send(SaveEvent::Saved(file.path));
-                }
-                Ok(_) => {}
-                Err(err) => status(format!("Не сохранено «{}»: {err}", item.title)),
-            },
             SaveJob::PlayedSc { item, root } => {
                 load_token(&store, &mut api);
                 let known = vec![root.join(SC_FOLDER)];

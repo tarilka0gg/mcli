@@ -272,28 +272,6 @@ impl AsciiFrame {
     }
 }
 
-/// A terminal cell holds two vertical image pixels.
-pub fn thumbnail_raster(image: &DynamicImage, side: u32) -> image::RgbaImage {
-    image
-        .resize_to_fill(side, side, image::imageops::FilterType::Triangle)
-        .into_rgba8()
-}
-
-pub fn square_half_blocks(square: &image::RgbaImage) -> AsciiFrame {
-    let mut frame = AsciiFrame::default();
-    frame.resize(square.width() as usize, (square.height() / 2) as usize);
-    let rgb = |x, y| {
-        let [r, g, b, _] = square.get_pixel(x, y).0;
-        Rgb::new(r, g, b)
-    };
-    for (index, cell) in frame.cells.iter_mut().enumerate() {
-        let x = (index % frame.width) as u32;
-        let y = (index / frame.width) as u32 * 2;
-        *cell = AsciiCell::half_block(rgb(x, y), Some(rgb(x, y + 1)));
-    }
-    frame
-}
-
 #[derive(Debug, Clone)]
 pub struct CoverTexture {
     pub track_id: TrackId,

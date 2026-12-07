@@ -108,10 +108,8 @@ impl TerminalCaps {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Surface {
     Cover,
-    Compact,
     HandLeft,
     HandRight,
-    Card(usize, usize),
 }
 
 pub enum RasterSource {
@@ -236,15 +234,13 @@ const CACHE_BYTES: usize = 24 * 1024 * 1024;
 
 struct Encoder {
     covers: Sender<Job>,
-    cards: Sender<Job>,
     results: Receiver<Encoded>,
     epoch: Arc<AtomicU64>,
 }
 
 impl Encoder {
     fn new() -> Self {
-        let (covers, priority) = bounded(2);
-        let (cards, gallery) = bounded(32);
+        let (covers, priority) = bounded::<Job>(2);
         let (done, results) = unbounded();
         let epoch = Arc::new(AtomicU64::new(0));
         let current = Arc::clone(&epoch);
@@ -252,9 +248,8 @@ impl Encoder {
             .name("terminal-raster".into())
             .spawn(move || {
                 loop {
-                    let job: Job = crossbeam_channel::select_biased! {
-                        recv(priority) -> job => match job { Ok(job) => job, Err(_) => break },
-                        recv(gallery) -> job => match job { Ok(job) => job, Err(_) => break },
+                    let Ok(job) = priority.recv() else {
+                        break;
                     };
                     if current.load(Ordering::Relaxed) == job.epoch
                         && done.send(job.encode()).is_err()
@@ -266,7 +261,6 @@ impl Encoder {
             .expect("terminal raster worker");
         Self {
             covers,
-            cards,
             results,
             epoch,
         }
@@ -278,7 +272,6 @@ pub struct FrameContext {
     pub area: Rect,
     pub tab: SourceTab,
     pub view: PlayerView,
-    pub ytm: bool,
     pub palette: GlyphPalette,
 }
 
@@ -495,12 +488,7 @@ impl GraphicsManager {
                 protocol,
                 background: self.caps.background(),
             };
-            let queue = if matches!(request.surface, Surface::Card(..)) {
-                &encoder.cards
-            } else {
-                &encoder.covers
-            };
-            if queue.try_send(job).is_ok() {
+            if encoder.covers.try_send(job).is_ok() {
                 state.pending = Some((serial, key));
                 state.last_submit = Some(now);
             }
@@ -734,7 +722,6 @@ mod tests {
             area: Rect::new(0, 0, 80, 24),
             tab: SourceTab::Local,
             view: PlayerView::Split,
-            ytm: false,
             palette: GlyphPalette::Pixel,
         }
     }
@@ -767,7 +754,6 @@ mod tests {
         let (done, results) = unbounded();
         manager.encoder = Some(Encoder {
             covers,
-            cards: unbounded().0,
             results,
             epoch: Arc::new(AtomicU64::new(0)),
         });
