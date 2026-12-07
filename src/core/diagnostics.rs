@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn stream_and_catalog_debug_output_omits_raw_urls_headers_and_opaque_tokens() {
-        use crate::core::types::{RadioStation, TrackSource, YtTrackItem};
+        use crate::core::types::{TrackSource, YtTrackItem};
         use crate::core::ytm::model::{BrowseTarget, Continuation, YtmItem};
 
         let url = "https://example.test/stream?unknown=fixture-private";
@@ -145,17 +145,8 @@ mod tests {
             },
             editable: false,
         };
-        let station = RadioStation {
-            uuid: format!("direct:{url}"),
-            name: url.into(),
-            url_resolved: url.into(),
-            country: String::new(),
-            codec: "STREAM".into(),
-            bitrate: 0,
-            tags: String::new(),
-        };
         let continuation = Continuation("fixture-private".into());
-        let dump = format!("{source:?}, {track:?}, {collection:?}, {station:?}, {continuation:?}");
+        let dump = format!("{source:?}, {track:?}, {collection:?}, {continuation:?}");
         assert!(dump.contains("m4a") && dump.contains("Collection"));
         assert!(!dump.contains("fixture-private"));
     }

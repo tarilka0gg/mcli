@@ -14,7 +14,6 @@ mod sc_view;
 pub mod settings;
 pub mod terminal_graphics;
 pub mod text_input;
-mod ym_view;
 mod ytm_account;
 mod ytm_view;
 pub mod zen_view;
@@ -108,8 +107,6 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     if app.ytm.account.dialog.is_some() {
         ytm_account::draw(frame, app, area);
-    } else if app.ym.auth_dialog.is_some() {
-        ym_view::draw_ym_auth_dialog(frame, app, area);
     } else if app.sc.auth_dialog.is_some() {
         sc_view::draw_sc_auth_dialog(frame, app, area);
     } else if app.show_folder_picker {
@@ -133,9 +130,7 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let tabs = [
         (SourceTab::Local, "1 локальные", 0),
         (SourceTab::YouTube, "2 youtube", 14),
-        (SourceTab::Radio, "3 радио", 26),
-        (SourceTab::Yandex, "4 яндекс", 36),
-        (SourceTab::SoundCloud, "5 soundcloud", 47),
+        (SourceTab::SoundCloud, "3 soundcloud", 26),
     ];
     for (tab, label, offset) in tabs {
         let rect = Rect::new(
@@ -165,15 +160,11 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
             "Загрузка…".into()
         }
         SourceTab::YouTube => app.ytm.current.grid_len().to_string(),
-        SourceTab::Radio if app.radio_busy => "Загрузка…".into(),
-        SourceTab::Radio => app.radio_stations.len().to_string(),
-        SourceTab::Yandex if app.ym.is_busy() => "Загрузка…".into(),
-        SourceTab::Yandex => app.ym.visible_len().to_string(),
         SourceTab::SoundCloud if app.sc.is_busy() => "Загрузка…".into(),
         SourceTab::SoundCloud => app.sc.visible_len().to_string(),
     };
     let width = icons::cells(&count);
-    if area.width >= 35_u16.saturating_add(width) {
+    if area.width >= 40_u16.saturating_add(width) {
         let rect = Rect::new(area.right() - width, area.y, width, area.height);
         frame.render_widget(Paragraph::new(count).style(dim), rect);
     }
@@ -183,8 +174,8 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         "F7 плейлисты"
     };
     let label_width = icons::cells(label);
-    if area.width >= 37 + label_width + width {
-        let rect = Rect::new(area.x + 35, area.y, label_width, 1);
+    if area.width >= 42 + label_width + width {
+        let rect = Rect::new(area.x + 40, area.y, label_width, 1);
         frame.render_widget(Paragraph::new(label).style(dim), rect);
         app.hitboxes
             .add(rect, HitAction::Playlists(playlists::Action::Toggle));
@@ -274,7 +265,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         if tab == SourceTab::YouTube {
             Line::from("  F1–F4  Главная / Навигатор / Библиотека / Лайки")
         } else {
-            Line::from("  1–5               локальные / YouTube / радио / Яндекс / SoundCloud")
+            Line::from("  1–3               локальные / YouTube / SoundCloud")
         },
         Line::from("  enter / 2×клик    воспроизвести выбранный трек"),
         Line::from("  space             пауза / продолжить"),
@@ -292,7 +283,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tab: SourceTab) {
         Line::from("  клик по «вид»     сменить вид плеера"),
         Line::from("  v / g / e         обложка · ASCII/Pixel/HD · визуализатор"),
         Line::from("  h / р              руки в Zen с обложкой по центру"),
-        Line::from("  d / b / i         скачать с youtube / ★ радио / установить yt-dlp"),
+        Line::from("  d / i             скачать с youtube / установить yt-dlp"),
         #[cfg(windows)]
         Line::from("  o                 настройки (выбор ЦАП / WASAPI Shared & Exclusive)"),
         #[cfg(target_os = "linux")]
@@ -365,7 +356,7 @@ fn draw_folder_picker(frame: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  enter: открыть папку · ↑/↓: выбрать из списка · esc: закрыть (можно слушать youtube/радио)",
+        "  enter: открыть папку · ↑/↓: выбрать из списка · esc: закрыть (можно слушать youtube/soundcloud)",
         dim,
     )));
     lines.push(Line::from(Span::styled(&rule, dim)));

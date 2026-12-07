@@ -5,7 +5,7 @@ use crate::core::library::{
     AudioProbe, dir_contains_audio, is_supported_audio, real_directory, regular_file,
 };
 use crate::core::types::{
-    CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RadioStation, RepeatMode, SortDir,
+    CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RepeatMode, SortDir,
     SortField, SourceTab, VisualizerMode, ZenLayout,
 };
 use serde::de::DeserializeOwned;
@@ -43,7 +43,6 @@ pub struct AppConfig {
     pub equalizer: EqSettings,
     pub discord_rpc_enabled: bool,
     pub discord_rpc_client_id: String,
-    pub favorite_stations: Vec<RadioStation>,
     pub ytm_save_session: bool,
     pub global_hotkeys_enabled: bool,
     pub hotkey_play_pause: String,
@@ -104,7 +103,6 @@ impl<'de> Deserialize<'de> for AppConfig {
             equalizer,
             discord_rpc_enabled,
             discord_rpc_client_id,
-            favorite_stations,
             ytm_save_session,
             global_hotkeys_enabled,
             hotkey_play_pause,
@@ -112,7 +110,11 @@ impl<'de> Deserialize<'de> for AppConfig {
             hotkey_previous,
             tray_enabled,
         );
-        if let Some(serde_json::Value::Array(views)) = fields.remove("tab_views") {
+        if let Some(serde_json::Value::Array(mut views)) = fields.remove("tab_views") {
+            // Older releases stored five tabs: Local, YouTube, Radio, Yandex, SoundCloud.
+            if views.len() == 5 {
+                views = vec![views[0].clone(), views[1].clone(), views[4].clone()];
+            }
             for (saved, value) in config.tab_views.iter_mut().zip(views) {
                 if let Ok(view) = serde_json::from_value(value) {
                     *saved = view;
@@ -155,7 +157,6 @@ impl Default for AppConfig {
             equalizer: EqSettings::default(),
             discord_rpc_enabled: false,
             discord_rpc_client_id: String::new(),
-            favorite_stations: Vec::new(),
             ytm_save_session: false,
             global_hotkeys_enabled: true,
             hotkey_play_pause: "Ctrl+Alt+Space".into(),
@@ -316,7 +317,6 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         ytm_player_view,
         zen_hands,
         transition_particles,
-        favorite_stations,
         ytm_save_session,
         equalizer.enabled,
         equalizer.preset,
@@ -702,6 +702,19 @@ mod tests {
     }
 
     #[test]
+    fn five_tab_views_from_older_releases_keep_soundcloud_and_drop_removed_tabs() {
+        let config: AppConfig = serde_json::from_str(
+            r#"{"active_tab": "Radio", "tab_views": ["CoverOnly", "Split", "Split", "Split", "CoverLyrics"]}"#,
+        )
+        .unwrap();
+        assert_eq!(config.active_tab, SourceTab::Local);
+        assert_eq!(
+            config.tab_views,
+            [PlayerView::CoverOnly, PlayerView::Split, PlayerView::CoverLyrics]
+        );
+    }
+
+    #[test]
     fn legacy_config_defaults_to_unicode_icons() {
         let cfg: AppConfig = serde_json::from_str(
             r#"{
@@ -742,8 +755,6 @@ mod tests {
             config.tab_views,
             [
                 PlayerView::CoverOnly,
-                PlayerView::Split,
-                PlayerView::Split,
                 PlayerView::Split,
                 PlayerView::Split,
             ]

@@ -19,7 +19,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         .constraints([
             Constraint::Length(1), // Search + Sort
             Constraint::Length(1), // Thin divider
-            Constraint::Min(3),    // Track / YouTube / Radio list
+            Constraint::Min(3),    // Track / SoundCloud list
         ])
         .split(area);
 
@@ -34,8 +34,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     match app.active_tab {
         SourceTab::Local => draw_local(frame, app, chunks[2]),
         SourceTab::YouTube => unreachable!(),
-        SourceTab::Radio => draw_radio_list(frame, app, chunks[2]),
-        SourceTab::Yandex => super::ym_view::draw_ym_list(frame, app, chunks[2]),
         SourceTab::SoundCloud => super::sc_view::draw_sc_list(frame, app, chunks[2]),
     }
 }
@@ -48,8 +46,6 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
             app.config.sort_dir.arrow()
         ),
         SourceTab::YouTube => unreachable!(),
-        SourceTab::Radio => "enter: играть · b: ★".to_string(),
-        SourceTab::Yandex => "L: вход · F1-F4 · enter".to_string(),
         SourceTab::SoundCloud => "L: вход · F1-F3 · enter".to_string(),
     };
     let right_w = cells(&right_hint).saturating_add(1);
@@ -67,8 +63,6 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
     let placeholder = match app.active_tab {
         SourceTab::Local => "/ поиск в списке...",
         SourceTab::YouTube => "/ поиск youtube или ссылка + enter...",
-        SourceTab::Radio => "/ поиск радио (жанр / url) + enter...",
-        SourceTab::Yandex => "/ поиск в Яндекс Музыке + enter...",
         SourceTab::SoundCloud => "/ поиск SoundCloud или ссылка + enter...",
     };
 
@@ -342,102 +336,6 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 let label = truncate_width(&format!("{prefix}{marker}{}", row.label), total_w);
                 ListItem::new(Line::from(Span::styled(label, style)))
             }
-        })
-        .collect();
-
-    let hit_area = Rect {
-        height: area.height.min(items.len() as u16),
-        ..area
-    };
-    app.hitboxes.add(hit_area, HitAction::TrackList);
-    let mut state = ListState::default();
-    frame.render_stateful_widget(List::new(items), area, &mut state);
-}
-
-fn draw_radio_list(frame: &mut Frame, app: &mut App, area: Rect) {
-    if app.radio_stations.is_empty() {
-        let msg = if app.radio_busy {
-            "загружаю станции с radio-browser.info..."
-        } else {
-            "нажми / чтобы найти радио (lofi, rock, synthwave) или вставить прямой url"
-        };
-        frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(""),
-                Line::from(Span::styled(
-                    msg,
-                    Style::default().fg(Color::Rgb(110, 118, 134)),
-                )),
-            ]),
-            area,
-        );
-        return;
-    }
-
-    let visible_h = area.height as usize;
-    if visible_h > 0 {
-        if app.radio_selected < app.radio_scroll {
-            app.radio_scroll = app.radio_selected;
-        } else if app.radio_selected >= app.radio_scroll + visible_h {
-            app.radio_scroll = app.radio_selected + 1 - visible_h;
-        }
-    }
-
-    let total_w = area.width as usize;
-    let items: Vec<ListItem> = app
-        .radio_stations
-        .iter()
-        .skip(app.radio_scroll)
-        .take(visible_h.max(1))
-        .enumerate()
-        .map(|(off, st)| {
-            let abs = app.radio_scroll + off;
-            let is_sel = abs == app.radio_selected;
-            let is_fav = app
-                .config
-                .favorite_stations
-                .iter()
-                .any(|f| f.uuid == st.uuid);
-            let prefix = if is_fav {
-                "★ "
-            } else if is_sel {
-                "> "
-            } else {
-                "  "
-            };
-            let right = if st.bitrate > 0 {
-                format!("  {} {}k  {}", st.codec, st.bitrate, st.country)
-            } else {
-                format!("  {}  {}", st.codec, st.country)
-            };
-            let left_budget = total_w.saturating_sub(usize::from(cells(&right)) + 2);
-            let truncated = truncate_width(&st.name, left_budget);
-            let pad = left_budget.saturating_sub(usize::from(cells(&truncated)));
-
-            let row_style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(28, 34, 46))
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD)
-            } else if is_fav {
-                Style::default().fg(Color::Cyan)
-            } else {
-                Style::default().fg(Color::Rgb(190, 198, 212))
-            };
-            let right_style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(28, 34, 46))
-                    .fg(Color::Rgb(130, 145, 170))
-            } else {
-                Style::default().fg(Color::Rgb(90, 98, 114))
-            };
-
-            ListItem::new(Line::from(vec![
-                Span::styled(prefix, row_style),
-                Span::styled(truncated, row_style),
-                Span::styled(" ".repeat(pad), row_style),
-                Span::styled(right, right_style),
-            ]))
         })
         .collect();
 

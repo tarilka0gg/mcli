@@ -53,10 +53,6 @@ pub fn handle_event(app: &mut App, evt: Event) {
                 if let Some(field) = form.field() {
                     field.insert(&text);
                 }
-            } else if let Some(crate::app::ym::YmAuthDialog::TokenInput { input, .. }) =
-                &mut app.ym.auth_dialog
-            {
-                input.insert(&text);
             } else if let Some(crate::app::sc::ScAuthDialog::TokenInput { input, .. }) =
                 &mut app.sc.auth_dialog
             {
@@ -151,11 +147,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.ym.auth_dialog.is_some() {
-        handle_ym_auth_key(app, key);
-        app.hitboxes.invalidate();
-        return;
-    }
 
     if app.sc.auth_dialog.is_some() {
         handle_sc_auth_key(app, key);
@@ -262,20 +253,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.active_tab == SourceTab::Yandex && app.view_mode == PlayerView::Split {
-        match code {
-            KeyCode::F(n @ 1..=4) => {
-                app.set_ym_section(crate::core::ym::model::YmSection::ALL[usize::from(n - 1)]);
-                return;
-            }
-            KeyCode::F(5) => {
-                app.ym_refresh();
-                return;
-            }
-            _ => {}
-        }
-    }
-
     if app.active_tab == SourceTab::SoundCloud && app.view_mode == PlayerView::Split {
         match code {
             KeyCode::F(n @ 1..=3) => {
@@ -317,11 +294,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             }
             if app.view_mode != PlayerView::Split {
                 app.show_split();
-            } else if app.active_tab == SourceTab::Yandex
-                && app.ym.section == crate::core::ym::model::YmSection::Playlists
-                && app.ym.open_playlist.is_some()
-            {
-                app.ym_back();
             } else if app.active_tab == SourceTab::SoundCloud
                 && app.sc.section == crate::core::sc::model::ScSection::Playlists
                 && app.sc.open_playlist.is_some()
@@ -344,8 +316,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 match app.active_tab {
                     SourceTab::Local => app.go_up_local(),
                     SourceTab::YouTube => app.ytm_back(),
-                    SourceTab::Radio => {}
-                    SourceTab::Yandex => app.ym_back(),
                     SourceTab::SoundCloud => app.sc_back(),
                 }
             }
@@ -371,8 +341,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             match app.active_tab {
                 SourceTab::Local => app.selected_idx = 0,
                 SourceTab::YouTube => app.ytm_move_card(app.ytm.current.shelf, isize::MIN),
-                SourceTab::Radio => app.radio_selected = 0,
-                SourceTab::Yandex => app.ym.selected = 0,
                 SourceTab::SoundCloud => app.sc.selected = 0,
             }
         }
@@ -383,12 +351,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                     app.selected_idx = app.local_rows.len() - 1;
                 }
                 SourceTab::YouTube => app.ytm_move_card(app.ytm.current.shelf, isize::MAX),
-                SourceTab::Radio if !app.radio_stations.is_empty() => {
-                    app.radio_selected = app.radio_stations.len() - 1;
-                }
-                SourceTab::Yandex if app.ym.visible_len() > 0 => {
-                    app.ym.selected = app.ym.visible_len() - 1;
-                }
                 SourceTab::SoundCloud if app.sc.visible_len() > 0 => {
                     app.sc.selected = app.sc.visible_len() - 1;
                 }
@@ -434,32 +396,14 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 app.install_yt_dlp();
             }
         }
-        KeyCode::Char('l' | 'L') if app.active_tab == SourceTab::Yandex => {
-            app.open_ym_auth_dialog();
-        }
         KeyCode::Char('l' | 'L') if app.active_tab == SourceTab::SoundCloud => {
             app.open_sc_auth_dialog();
         }
-        KeyCode::Char('b') | KeyCode::Char('B') => app.toggle_favorite_radio(),
         KeyCode::Char('s') => app.cycle_sort(false),
         KeyCode::Char('S') => app.cycle_sort(true),
         KeyCode::Char('1') => app.switch_tab(SourceTab::Local),
         KeyCode::Char('2') => app.switch_tab(SourceTab::YouTube),
-        KeyCode::Char('3') => app.switch_tab(SourceTab::Radio),
-        KeyCode::Char('4') => app.switch_tab(SourceTab::Yandex),
-        KeyCode::Char('5') => app.switch_tab(SourceTab::SoundCloud),
-        _ => {}
-    }
-}
-
-fn handle_ym_auth_key(app: &mut App, key: KeyEvent) {
-    if let Some(crate::app::ym::YmAuthDialog::TokenInput { input, .. }) = &mut app.ym.auth_dialog {
-        input.handle_key(key);
-    }
-    match command_key(key) {
-        Some(KeyCode::Esc) => app.close_ym_auth_dialog(),
-        Some(KeyCode::Tab) => app.switch_ym_auth_mode(),
-        Some(KeyCode::Enter) => app.submit_ym_auth_dialog(),
+        KeyCode::Char('3') => app.switch_tab(SourceTab::SoundCloud),
         _ => {}
     }
 }
@@ -552,7 +496,6 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                 }
             }
             HitAction::Tab(tab) => app.switch_tab(tab),
-            HitAction::YmSection(section) => app.set_ym_section(section),
             HitAction::ScSection(section) => app.set_sc_section(section),
             HitAction::LocalTab(view) => app.switch_local_view(view),
             HitAction::LocalBreadcrumb(depth) => app.go_to_local_depth(depth),
@@ -710,7 +653,7 @@ mod tests {
         for (key, tab) in [
             ('1', SourceTab::Local),
             ('2', SourceTab::YouTube),
-            ('3', SourceTab::Radio),
+            ('3', SourceTab::SoundCloud),
         ] {
             press(&mut app, KeyCode::Char(key));
             press(&mut app, KeyCode::Tab);
@@ -720,7 +663,6 @@ mod tests {
             app.search_field_mut().set("fixture search");
             app.selected_idx = 7;
             app.ytm.current.grid_scroll = 3;
-            app.radio_selected = 5;
             for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
                 handle_event(
                     &mut app,
@@ -736,7 +678,6 @@ mod tests {
             assert_eq!(app.search_field().as_str(), "fixture search");
             assert_eq!(app.selected_idx, 7);
             assert_eq!(app.ytm.current.grid_scroll, 3);
-            assert_eq!(app.radio_selected, 5);
             app.search_focused = true;
             app.switch_tab(tab);
             assert!(app.search_focused);

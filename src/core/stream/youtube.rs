@@ -2,11 +2,10 @@ use super::{download_tags, opus_remux};
 use crate::core::library::{is_supported_audio, regular_file};
 use crate::core::queue::ResolveKey;
 use crate::core::stream::http_source::signed_expiry;
-use crate::core::stream::radio::search_radio_stations;
 use crate::core::stream::youtube_helper::{
     Helper, HelperError, bundled_ejs, find_managed_yt_dlp, find_yt_dlp, run_yt_dlp_with_auth,
 };
-use crate::core::types::{RadioStation, TrackSource, YtTrackItem};
+use crate::core::types::{TrackSource, YtTrackItem};
 use crate::core::ytm::model::YtmCapabilities;
 use crate::core::ytm::{innertube, model::valid_video_id, secrets::PrivateDir, session::Session};
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -34,9 +33,6 @@ pub enum StreamRequest {
     },
     YtProbeHelper,
     YtInstallHelper,
-    RadioSearch {
-        query: String,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -49,8 +45,6 @@ pub enum StreamResult {
     YtHelperProbed(YtmCapabilities),
     YtHelperInstalled(YtmCapabilities),
     YtHelperFailed(String),
-    RadioSearchFailed(String),
-    RadioSearchDone(Vec<RadioStation>),
 }
 
 #[derive(Debug, Clone)]
@@ -128,10 +122,6 @@ pub fn spawn_stream_worker() -> (Sender<StreamRequest>, Receiver<StreamResult>) 
                         StreamResult::YtHelperProbed(helper_capabilities(false))
                     }
                     StreamRequest::YtInstallHelper => install_yt_dlp_helper(),
-                    StreamRequest::RadioSearch { query } => match search_radio_stations(&query) {
-                        Ok(list) => StreamResult::RadioSearchDone(list),
-                        Err(e) => StreamResult::RadioSearchFailed(e),
-                    },
                 };
                 let _ = res_tx.send(res);
             }

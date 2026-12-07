@@ -64,27 +64,6 @@ impl std::fmt::Debug for YtTrackItem {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RadioStation {
-    pub uuid: String,
-    pub name: String,
-    pub url_resolved: String,
-    pub country: String,
-    pub codec: String,
-    pub bitrate: u32,
-    pub tags: String,
-}
-
-impl std::fmt::Debug for RadioStation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RadioStation")
-            .field("name", &redact(&self.name))
-            .field("bitrate", &self.bitrate)
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackMeta {
     pub id: TrackId,
@@ -418,13 +397,11 @@ pub enum SourceTab {
     #[default]
     Local,
     YouTube,
-    Radio,
-    Yandex,
     SoundCloud,
 }
 
 impl SourceTab {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 3;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

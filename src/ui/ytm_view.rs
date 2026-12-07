@@ -482,7 +482,7 @@ mod tests {
             let (mut app, _, _) = App::for_test(AppConfig::default());
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let tabs = |app: &App| {
-                [SourceTab::Local, SourceTab::YouTube, SourceTab::Radio]
+                [SourceTab::Local, SourceTab::YouTube, SourceTab::SoundCloud]
                     .map(|tab| app.hitboxes.target(&HitAction::Tab(tab)).unwrap().rect)
             };
             draw(&mut terminal, &mut app);
@@ -492,10 +492,10 @@ mod tests {
                 [
                     Rect::new(0, 0, 11, 1),
                     Rect::new(14, 0, 9, 1),
-                    Rect::new(26, 0, 7, 1)
+                    Rect::new(26, 0, 12, 1)
                 ]
             );
-            click(&mut app, HitAction::Tab(SourceTab::Radio));
+            click(&mut app, HitAction::Tab(SourceTab::SoundCloud));
             draw(&mut terminal, &mut app);
             assert_eq!(tabs(&app), split_tabs);
             click(&mut app, HitAction::Tab(SourceTab::YouTube));
@@ -532,7 +532,7 @@ mod tests {
             for label in [
                 "1 локальные",
                 "2 youtube",
-                "3 радио",
+                "3 soundcloud",
                 "поиск…",
                 "▶ Моя волна",
                 "Track 0",

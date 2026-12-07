@@ -3,14 +3,12 @@ pub mod local;
 pub mod playlists;
 pub mod sc;
 mod transport;
-pub mod ym;
 pub mod ytm;
 pub mod ytm_account;
 
 use self::local::{LocalRow, LocalState};
 use self::sc::ScState;
 use self::transport::Transport;
-use self::ym::YmState;
 use self::ytm::YtmState;
 use crate::config::{
     AppConfig, LibraryOrigin, StartupLibrary, library_cache_path, load_config, normalize_roots,
@@ -23,13 +21,13 @@ use crate::core::diagnostics::redact;
 use crate::core::fft::AudioAnalyzer;
 use crate::core::library::{LibraryEvent, index::deduplicate_roots};
 use crate::core::lyrics::{LyricsLoaded, LyricsRequest, LyricsState, spawn_lyrics_worker};
-use crate::core::queue::{QueueSource, QueueState};
+use crate::core::queue::QueueState;
 use crate::core::stream::youtube::{
     CancelOnDrop, ResolveRequest, ResolveResponse, StreamRequest, StreamResult, spawn_resolver,
     spawn_stream_worker,
 };
 use crate::core::types::{
-    AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RadioStation, RequestId,
+    AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RequestId,
     SortDir, SortField, SourceTab, TrackId, TrackMeta, TrackSource, TransportState,
 };
 use crate::core::ytm::model::YtmItem;
@@ -39,8 +37,7 @@ use crate::ui::hitboxes::HitboxRegistry;
 use crate::ui::settings::SettingsState;
 use crate::ui::text_input::TextField;
 use crossbeam_channel::{Receiver, Sender};
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,9 +110,6 @@ pub struct App {
     pub queue: QueueState,
     transport: Transport,
     pub ytm: YtmState,
-    pub ym: YmState,
-    ym_req_tx: Sender<crate::core::ym::worker::YmRequest>,
-    ym_res_rx: Receiver<crate::core::ym::worker::YmResponse>,
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
@@ -127,7 +121,6 @@ pub struct App {
     pending_stream_meta: Option<TrackMeta>,
 
     pub active_tab: SourceTab,
-    radio_search: TextField,
     pub search_focused: bool,
     pub show_help: bool,
     pub show_settings: bool,
@@ -141,11 +134,6 @@ pub struct App {
 
     pub stream_req_tx: Sender<StreamRequest>,
     pub stream_res_rx: Receiver<StreamResult>,
-    pub radio_stations: Vec<RadioStation>,
-    pub radio_selected: usize,
-    pub radio_scroll: usize,
-    pub radio_busy: bool,
-    pub radio_loaded_once: bool,
     pub stream_now_playing: Option<TrackMeta>,
     discord: DiscordPresence,
 
@@ -246,8 +234,6 @@ impl App {
         let (lyrics_req_tx, lyrics_res_rx) = spawn_lyrics_worker();
         let (stream_req_tx, stream_res_rx) = spawn_stream_worker();
         let (catalog_tx, catalog_rx) = crate::core::ytm::worker::spawn();
-        let (ym_req_tx, ym_res_rx) =
-            crate::core::ym::worker::spawn_ym_worker(crate::config::app_data_dir());
         let (sc_req_tx, sc_res_rx) =
             crate::core::sc::worker::spawn_sc_worker(crate::config::app_data_dir());
         let (resolve_results, resolve_rx) = crossbeam_channel::bounded(16);
@@ -261,9 +247,6 @@ impl App {
             local: LocalState::new(config.local_view),
             playlists: playlists::PlaylistState::default(),
             ytm: YtmState::new(config.ytm_player_view),
-            ym: YmState::default(),
-            ym_req_tx,
-            ym_res_rx,
             sc: ScState::default(),
             sc_req_tx,
             sc_res_rx,
@@ -306,7 +289,6 @@ impl App {
             prefetch_tx,
             resolve_rx,
             pending_stream_meta: None,
-            radio_search: TextField::default(),
             search_focused: false,
             show_help: false,
             show_settings: false,
@@ -319,11 +301,6 @@ impl App {
             pending_device: None,
             stream_req_tx,
             stream_res_rx,
-            radio_stations: Vec::new(),
-            radio_selected: 0,
-            radio_scroll: 0,
-            radio_busy: false,
-            radio_loaded_once: false,
             stream_now_playing: None,
             discord: DiscordPresence::default(),
             status_msg: None,
@@ -420,7 +397,6 @@ impl App {
             self.finish_library_startup(startup);
         }
         self.handle_ytm_account();
-        self.poll_ym();
         self.poll_sc();
         self.poll_playlist_import();
         self.snapshot = self.audio.snapshot();
@@ -477,32 +453,9 @@ impl App {
                     self.ytm.playback_error = None;
                     self.set_status("yt-dlp установлен");
                 }
-                StreamResult::RadioSearchDone(stations) => {
-                    self.radio_busy = false;
-                    self.radio_loaded_once = true;
-                    // Put user favorites first, then search results (deduped by uuid)
-                    let mut combined = self.config.favorite_stations.clone();
-                    let fav_ids: HashSet<String> =
-                        combined.iter().map(|s| s.uuid.clone()).collect();
-                    for s in stations {
-                        if !fav_ids.contains(&s.uuid) {
-                            combined.push(s);
-                        }
-                    }
-                    for station in &mut combined {
-                        station.name = redact(&station.name);
-                    }
-                    self.radio_stations = combined;
-                    self.radio_selected = 0;
-                    self.radio_scroll = 0;
-                }
                 StreamResult::YtHelperFailed(message) => {
                     self.ytm.helper_installing = false;
                     self.ytm.helper_error = Some(redact(&message));
-                    self.set_status(message);
-                }
-                StreamResult::RadioSearchFailed(message) => {
-                    self.radio_busy = false;
                     self.set_status(message);
                 }
             }
@@ -847,7 +800,6 @@ impl App {
             || self.show_folder_picker
             || self.show_help
             || self.ytm.account.dialog.is_some()
-            || self.ym.auth_dialog.is_some()
             || self.sc.auth_dialog.is_some()
             || self.playlists.screen.is_some()
             || self.lyrics_attachment.is_some()
@@ -958,8 +910,6 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.local.search(),
             SourceTab::YouTube => &self.ytm.search,
-            SourceTab::Radio => &self.radio_search,
-            SourceTab::Yandex => &self.ym.search,
             SourceTab::SoundCloud => &self.sc.search,
         }
     }
@@ -968,8 +918,6 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.local.search_mut(),
             SourceTab::YouTube => &mut self.ytm.search,
-            SourceTab::Radio => &mut self.radio_search,
-            SourceTab::Yandex => &mut self.ym.search,
             SourceTab::SoundCloud => &mut self.sc.search,
         }
     }
@@ -999,17 +947,6 @@ impl App {
         if self.active_tab == SourceTab::YouTube {
             self.start_ytm_browser();
         }
-        if self.active_tab == SourceTab::Radio && !self.radio_loaded_once && !self.radio_busy {
-            self.radio_busy = self
-                .stream_req_tx
-                .try_send(StreamRequest::RadioSearch {
-                    query: String::new(),
-                })
-                .is_ok();
-        }
-        if self.active_tab == SourceTab::Yandex {
-            self.init_ym_tab();
-        }
         if self.active_tab == SourceTab::SoundCloud {
             self.init_sc_tab();
         }
@@ -1020,14 +957,6 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::YouTube => self.submit_ytm_search(),
-            SourceTab::Radio => {
-                let q = self.search_field().as_str().trim().to_string();
-                self.radio_busy = true;
-                let _ = self
-                    .stream_req_tx
-                    .try_send(StreamRequest::RadioSearch { query: q });
-            }
-            SourceTab::Yandex => self.submit_ym_search(),
             SourceTab::SoundCloud => self.submit_sc_search(),
         }
     }
@@ -1036,51 +965,6 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::YouTube => self.ytm_activate(),
-            SourceTab::Radio => {
-                if let Some(st) = self.radio_stations.get(self.radio_selected).cloned() {
-                    let tid = hash_str(&format!("radio:{}", st.uuid));
-                    let meta = TrackMeta {
-                        id: tid,
-                        source: TrackSource::LiveStream {
-                            url: st.url_resolved.clone(),
-                            station_name: st.name.clone(),
-                            station_uuid: Some(st.uuid.clone()),
-                        },
-                        file_name: st.name.clone(),
-                        title: st.name.clone(),
-                        artist: format!("RADIO · {}", st.country),
-                        album: "Radio".to_string(),
-                        year: None,
-                        album_artist: None,
-                        track_number: None,
-                        disc_number: None,
-                        duration_ms: None,
-                        container: "live".to_string(),
-                        codec: st.codec.clone(),
-                        sample_rate: None,
-                        channels: Some(2),
-                        bit_depth: None,
-                        bitrate_kbps: if st.bitrate > 0 {
-                            Some(st.bitrate)
-                        } else {
-                            None
-                        },
-                        file_size: 0,
-                        mtime_secs: 0,
-                        first_seen_secs: 0,
-                        search_haystack: String::new(),
-                    };
-                    self.set_status(format!("Подключение к радио: {}…", st.name));
-                    self.start_queue(
-                        vec![(tid, QueueSource::Radio(Box::new(meta)))],
-                        0,
-                        true,
-                        None,
-                        false,
-                    );
-                }
-            }
-            SourceTab::Yandex => self.ym_activate(),
             SourceTab::SoundCloud => self.sc_activate(),
         }
     }
@@ -1162,27 +1046,6 @@ impl App {
         }
     }
 
-    pub fn toggle_favorite_radio(&mut self) {
-        if self.active_tab != SourceTab::Radio {
-            return;
-        }
-        let Some(st) = self.radio_stations.get(self.radio_selected).cloned() else {
-            return;
-        };
-        if let Some(pos) = self
-            .config
-            .favorite_stations
-            .iter()
-            .position(|f| f.uuid == st.uuid)
-        {
-            self.config.favorite_stations.remove(pos);
-            self.set_status(format!("Убрано из избранного: {}", st.name));
-        } else {
-            self.config.favorite_stations.push(st.clone());
-            self.set_status(format!("Добавлено в избранное ★: {}", st.name));
-        }
-        self.persist_config();
-    }
 
     pub fn open_settings(&mut self) {
         self.audio_devices = list_output_devices();
@@ -1310,14 +1173,6 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.move_selection(delta),
             SourceTab::YouTube => self.ytm_move_grid(0, delta),
-            SourceTab::Radio => {
-                if !self.radio_stations.is_empty() {
-                    let max_i = self.radio_stations.len() - 1;
-                    self.radio_selected =
-                        (self.radio_selected as isize + delta).clamp(0, max_i as isize) as usize;
-                }
-            }
-            SourceTab::Yandex => self.move_ym_selection(delta),
             SourceTab::SoundCloud => self.move_sc_selection(delta),
         }
     }
@@ -1332,20 +1187,6 @@ impl App {
                 }
             }
             SourceTab::YouTube => {}
-            SourceTab::Radio => {
-                let idx = self.radio_scroll + row;
-                if idx < self.radio_stations.len() {
-                    self.radio_selected = idx;
-                    self.play_current_tab_selection();
-                }
-            }
-            SourceTab::Yandex => {
-                let idx = self.ym.scroll + row;
-                if idx < self.ym.visible_len() {
-                    self.ym.selected = idx;
-                    self.ym_activate();
-                }
-            }
             SourceTab::SoundCloud => {
                 let idx = self.sc.scroll + row;
                 if idx < self.sc.visible_len() {
@@ -1417,12 +1258,6 @@ impl App {
         self.audio.shutdown();
         self.config_save_error.as_deref()
     }
-}
-
-fn hash_str(s: &str) -> TrackId {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut h);
-    h.finish()
 }
 
 #[cfg(test)]

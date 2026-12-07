@@ -1,7 +1,6 @@
 use super::App;
 use crate::core::media_controls::hotkey::{HotkeyAction, validate_binding};
 use crate::core::media_controls::{Command, PlaybackStatus, Snapshot, WindowAction};
-use crate::core::queue::QueueSource;
 use crate::core::types::{SourceTab, TransportState};
 use crate::core::ytm::model::YtmItem;
 
@@ -14,15 +13,13 @@ impl App {
                 self.snapshot.state,
                 TransportState::Playing | TransportState::Paused
             )
-            && entry.is_some_and(|entry| !matches!(entry.source, QueueSource::Radio(_)));
+            && entry.is_some();
         let selection_can_play = match self.active_tab {
             SourceTab::Local => self
                 .local_rows
                 .get(self.selected_idx)
                 .is_some_and(|row| row.track.is_some()),
-            SourceTab::Radio => self.radio_stations.get(self.radio_selected).is_some(),
             SourceTab::YouTube => matches!(self.ytm.selected(), Some(YtmItem::Track { .. })),
-            SourceTab::Yandex => self.ym.visible_len() > 0,
             SourceTab::SoundCloud => self.sc.visible_len() > 0,
         };
         Snapshot {
