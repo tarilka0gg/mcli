@@ -688,7 +688,7 @@ impl CoverRenderer {
                     cov_sum += cov;
                     if cov > 0.01 {
                         // Perceptual brightness curve so dark hair/eyes & bright highlights both stay distinct
-                        let y = (luma(c).powf(0.54) * cov).clamp(0.0, 1.0);
+                        let y = (pow_054(luma(c)) * cov).clamp(0.0, 1.0);
                         sub_luma[k] = y;
                         if y > max_sub {
                             max_sub = y;
@@ -713,7 +713,7 @@ impl CoverRenderer {
                     for v in &mut shaped {
                         let rel = *v * inv_max;
                         // Sharpen shape vector while preserving overall cell brightness
-                        *v = (rel.powf(1.55) * max_sub).clamp(0.0, 1.0);
+                        *v = (pow_155(rel) * max_sub).clamp(0.0, 1.0);
                     }
                 }
 
@@ -1125,8 +1125,7 @@ fn srgb_to_linear(v: u8) -> f32 {
     }
 }
 
-#[inline]
-fn linear_to_srgb_u8(v: f32) -> u8 {
+fn linear_to_srgb_exact(v: f32) -> u8 {
     let x = v.clamp(0.0, 1.0);
     let s = if x <= 0.0031308 {
         x * 12.92
@@ -1134,6 +1133,59 @@ fn linear_to_srgb_u8(v: f32) -> u8 {
         1.055 * x.powf(1.0 / 2.4) - 0.055
     };
     (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+const CURVE_STEPS: usize = 1024;
+
+/// `x^exp` on 0..=1 by linear interpolation in a table; the renderer calls these
+/// several times per character cell per frame.
+fn curve_table(exp: f32) -> Box<[f32; CURVE_STEPS + 1]> {
+    let mut table = Box::new([0.0f32; CURVE_STEPS + 1]);
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = (index as f32 / CURVE_STEPS as f32).powf(exp);
+    }
+    table
+}
+
+#[inline]
+fn curve_lookup(table: &[f32; CURVE_STEPS + 1], x: f32) -> f32 {
+    let pos = x.clamp(0.0, 1.0) * CURVE_STEPS as f32;
+    let index = (pos as usize).min(CURVE_STEPS - 1);
+    let frac = pos - index as f32;
+    table[index] + (table[index + 1] - table[index]) * frac
+}
+
+static POW_054: std::sync::LazyLock<Box<[f32; CURVE_STEPS + 1]>> =
+    std::sync::LazyLock::new(|| curve_table(0.54));
+static POW_155: std::sync::LazyLock<Box<[f32; CURVE_STEPS + 1]>> =
+    std::sync::LazyLock::new(|| curve_table(1.55));
+
+#[inline]
+fn pow_054(x: f32) -> f32 {
+    curve_lookup(&POW_054, x)
+}
+
+#[inline]
+fn pow_155(x: f32) -> f32 {
+    curve_lookup(&POW_155, x)
+}
+
+const SRGB_LUT_SIZE: usize = 1 << 14;
+
+/// `powf` per channel per pixel per frame dominated the cover renderer;
+/// a 16 K table is within one 8-bit step of the exact curve.
+static SRGB_LUT: std::sync::LazyLock<Box<[u8; SRGB_LUT_SIZE]>> = std::sync::LazyLock::new(|| {
+    let mut table = Box::new([0u8; SRGB_LUT_SIZE]);
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = linear_to_srgb_exact(index as f32 / (SRGB_LUT_SIZE - 1) as f32);
+    }
+    table
+});
+
+#[inline]
+fn linear_to_srgb_u8(v: f32) -> u8 {
+    let index = (v.clamp(0.0, 1.0) * (SRGB_LUT_SIZE - 1) as f32 + 0.5) as usize;
+    SRGB_LUT[index.min(SRGB_LUT_SIZE - 1)]
 }
 
 #[inline]
@@ -1192,6 +1244,29 @@ fn cell_hash(x: u32, y: u32, seed: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn curve_tables_track_powf() {
+        for step in 0..=10_000u32 {
+            let x = step as f32 / 10_000.0;
+            assert!((pow_155(x) - x.powf(1.55)).abs() < 2e-3, "{x}");
+            // x^0.54 is steep near zero; only the very first table step deviates noticeably.
+            let tolerance = if x < 1.0 / CURVE_STEPS as f32 { 0.03 } else { 2e-3 };
+            assert!((pow_054(x) - x.powf(0.54)).abs() < tolerance, "{x}");
+        }
+    }
+
+    #[test]
+    fn srgb_table_matches_the_exact_curve_within_one_step() {
+        for step in 0..=100_000u32 {
+            let v = step as f32 / 100_000.0;
+            let (fast, exact) = (linear_to_srgb_u8(v), linear_to_srgb_exact(v));
+            assert!(fast.abs_diff(exact) <= 1, "{v}: {fast} vs {exact}");
+        }
+        for byte in 0..=255u8 {
+            assert_eq!(linear_to_srgb_u8(srgb_to_linear(byte)), byte);
+        }
+    }
+
     #[test]
     fn sidecar_cover_is_found_next_to_cached_stream() {
         let dir = std::env::temp_dir().join(format!("mc-sidecar-{}", std::process::id()));

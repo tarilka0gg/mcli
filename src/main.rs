@@ -124,7 +124,8 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     let mut session = TerminalSession::default();
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
+    // Stdout is line-buffered; a frame would otherwise flush on every newline.
+    let backend = CrosstermBackend::new(io::BufWriter::with_capacity(1 << 16, stdout));
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
     terminal.draw(|frame| {
@@ -167,7 +168,6 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     #[cfg(not(windows))]
     let background = core::media_controls::Background::start();
 
-    let frame_budget = Duration::from_millis(33); // ~30 fps
     let mut last_tick = Instant::now();
 
     let res = (|| -> io::Result<()> {
@@ -205,6 +205,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
                 terminal.draw(|f| ui::draw(f, &mut app))?;
             }
             app.graphics.present(terminal.backend_mut())?;
+            io::Write::flush(terminal.backend_mut())?;
             for event in replay.by_ref() {
                 ui::input::handle_event(&mut app, event);
                 if app.should_quit {
@@ -213,7 +214,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             }
 
             let elapsed = now.elapsed();
-            let timeout = frame_budget.saturating_sub(elapsed);
+            let timeout = app.frame_interval().saturating_sub(elapsed);
             if event::poll(timeout)? {
                 let evt = event::read()?;
                 ui::input::handle_event(&mut app, evt);
@@ -235,6 +236,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     if res.is_err() || cleanup.is_err() {
         let _ = ui::terminal_graphics::erase_all(session.protocol, terminal.backend_mut());
     }
+    let _ = io::Write::flush(terminal.backend_mut());
     drop(session);
     let config_error = app.shutdown();
     if let Some(error) = config_error {

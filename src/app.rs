@@ -85,6 +85,7 @@ pub struct App {
     pub library_rx: Receiver<LibraryEvent>,
     pub scan_cancel: Arc<AtomicBool>,
     pub scanning: bool,
+    animate_until: Option<Instant>,
     pub scanned_count: usize,
     pub roots: Vec<PathBuf>,
     library_startup: Receiver<LibraryStartup>,
@@ -246,6 +247,7 @@ impl App {
             library_rx: crossbeam_channel::never(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: false,
+            animate_until: None,
             scanned_count: 0,
             roots: Vec::new(),
             library_startup: crossbeam_channel::never(),
@@ -359,6 +361,27 @@ impl App {
             return Some(stream);
         }
         None
+    }
+
+    /// How long the main loop may wait for input before drawing again:
+    /// ~30 fps while anything moves, slow when the screen is static.
+    pub fn frame_interval(&self) -> std::time::Duration {
+        let moving = matches!(
+            self.snapshot.state,
+            TransportState::Playing | TransportState::Buffering
+        ) || self.cover.angular_vel.abs() > 1e-3
+            || self.cover.transition_t < 1.0
+            || self.scanning;
+        if moving || self.animate_until.is_some_and(|until| Instant::now() < until) {
+            std::time::Duration::from_millis(33)
+        } else {
+            std::time::Duration::from_millis(250)
+        }
+    }
+
+    /// Keeps the full frame rate for a moment, e.g. while the visualizer decays.
+    pub fn keep_animating(&mut self) {
+        self.animate_until = Some(Instant::now() + std::time::Duration::from_millis(1500));
     }
 
     pub fn tick(&mut self, dt_secs: f32) {
@@ -533,6 +556,9 @@ impl App {
         self.discord.update(&self.snapshot, self.current_track());
 
         self.analyzer.update(dt_secs, is_playing);
+        if is_playing {
+            self.keep_animating();
+        }
 
         self.drain_library_events();
     }

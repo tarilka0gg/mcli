@@ -430,8 +430,9 @@ fn run_control_loop(
         let mut pending_vol: Option<f32> = None;
         let mut should_exit = false;
 
+        // The output ring holds ~0.5 s; commands wake the loop immediately anyway.
         let poll_timeout = if current.is_some() && playing {
-            Duration::from_millis(2)
+            Duration::from_millis(10)
         } else {
             Duration::from_millis(15)
         };
