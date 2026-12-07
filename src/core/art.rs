@@ -471,7 +471,10 @@ pub fn spawn_art_worker() -> (Sender<ArtRequest>, Receiver<ArtLoaded>) {
 fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTexture {
     match source {
         TrackSource::Local(path) => {
-            if let Some(img) = load_embedded_picture(path).or_else(|| load_folder_picture(path)) {
+            if let Some(img) = load_embedded_picture(path)
+                .or_else(|| load_sidecar_picture(path))
+                .or_else(|| load_folder_picture(path))
+            {
                 return CoverTexture::from_image(track_id, &img);
             }
         }
@@ -489,6 +492,18 @@ fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTextur
         | TrackSource::LiveStream { .. } => {}
     }
     CoverTexture::procedural(track_id)
+}
+
+/// Cover saved next to a cached stream file (e.g. SoundCloud HLS downloads).
+pub(crate) fn cover_sidecar_path(audio_path: &Path) -> PathBuf {
+    let mut name = audio_path.file_name().unwrap_or_default().to_os_string();
+    name.push(".cover");
+    audio_path.with_file_name(name)
+}
+
+fn load_sidecar_picture(audio_path: &Path) -> Option<DynamicImage> {
+    let bytes = std::fs::read(cover_sidecar_path(audio_path)).ok()?;
+    image::load_from_memory(&bytes).ok()
 }
 
 fn load_http_picture(url: &str) -> Option<DynamicImage> {
@@ -1199,6 +1214,22 @@ fn cell_hash(x: u32, y: u32, seed: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sidecar_cover_is_found_next_to_cached_stream() {
+        let dir = std::env::temp_dir().join(format!("mc-sidecar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("sc-1.m4a");
+        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([200, 10, 10]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(cover_sidecar_path(&audio), &png).unwrap();
+        assert_eq!(cover_sidecar_path(&audio), dir.join("sc-1.m4a.cover"));
+        assert!(load_sidecar_picture(&audio).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     use super::*;
 
     #[test]

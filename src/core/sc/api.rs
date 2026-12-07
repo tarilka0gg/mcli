@@ -57,9 +57,7 @@ impl ScApi {
             .new_agent();
         Self {
             agent,
-            token: token
-                .map(|t| t.trim().trim_start_matches("OAuth ").trim().to_string())
-                .filter(|t| !t.is_empty()),
+            token: token.map(|t| normalize_token(&t)).filter(|t| !t.is_empty()),
             client_id: None,
             user_id: None,
             cache_dir,
@@ -67,9 +65,7 @@ impl ScApi {
     }
 
     pub fn set_token(&mut self, token: Option<String>, user_id: Option<String>) {
-        self.token = token
-            .map(|t| t.trim().trim_start_matches("OAuth ").trim().to_string())
-            .filter(|t| !t.is_empty());
+        self.token = token.map(|t| normalize_token(&t)).filter(|t| !t.is_empty());
         self.user_id = user_id;
     }
 
@@ -128,7 +124,12 @@ impl ScApi {
     fn get_bytes(&self, url: &str, auth: bool, limit: u64) -> Result<(u16, Vec<u8>), String> {
         let mut req = self.agent.get(url);
         if auth && let Some(token) = self.token.as_deref() {
-            req = req.header("Authorization", &format!("OAuth {token}"));
+            let value = if token.starts_with("Bearer ") {
+                token.to_string()
+            } else {
+                format!("OAuth {token}")
+            };
+            req = req.header("Authorization", &value);
         }
         let mut response = req
             .config()
@@ -362,6 +363,25 @@ impl ScApi {
         Ok(map)
     }
 
+    fn save_cover_sidecar(&self, item: &ScTrackItem, audio: &Path) {
+        let Some(url) = item.artwork_url.as_deref() else {
+            return;
+        };
+        let sidecar = crate::core::art::cover_sidecar_path(audio);
+        if sidecar.is_file() {
+            return;
+        }
+        let urls = [url.to_string(), url.replace("-t500x500.", "-large.")];
+        for url in urls.iter() {
+            if let Ok((200, bytes)) = self.get_bytes(url, false, 4 * 1024 * 1024)
+                && !bytes.is_empty()
+            {
+                let _ = fs::write(&sidecar, &bytes);
+                return;
+            }
+        }
+    }
+
     pub fn resolve_audio(&mut self, item: &ScTrackItem) -> Result<ResolvedScAudio, String> {
         let track_id: String = item.id.chars().filter(char::is_ascii_digit).collect();
         let track_id = if track_id.is_empty() {
@@ -405,6 +425,9 @@ impl ScApi {
             if candidate.protocol == "hls" {
                 match self.download_hls_to_cache(item, candidate, &track_auth) {
                     Ok(path) => {
+                        // The cached file is played as a local track, which loses the
+                        // artwork URL; keep the cover next to it for the art loader.
+                        self.save_cover_sidecar(item, &path);
                         return Ok(ResolvedScAudio::CachedFile {
                             path,
                             ext: candidate.ext.clone(),
@@ -773,9 +796,69 @@ fn prune_cache_dir(dir: &Path, max_bytes: u64) {
     }
 }
 
+/// Trims the token and strips a leading `OAuth ` (a leading `Bearer ` is kept
+/// so the auth scheme survives storage).
+fn normalize_token(raw: &str) -> String {
+    raw.trim().trim_start_matches("OAuth ").trim().to_string()
+}
+
+fn percent_decode(input: &str) -> String {
+    let b = input.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&input[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Turns whatever the user pasted into tokens worth trying. Newer SoundCloud
+/// `oauth_token` cookies are a (possibly percent-encoded) JSON array of strings;
+/// each element is a candidate, tried with both `OAuth` and `Bearer` schemes.
+pub fn token_candidates(raw: &str) -> Vec<String> {
+    let mut text = normalize_token(raw);
+    let mut bearer = false;
+    if let Some(rest) = text.strip_prefix("Bearer ") {
+        text = rest.trim().to_string();
+        bearer = true;
+    }
+    if text.contains('%') {
+        text = percent_decode(&text);
+    }
+    let parts: Vec<String> = match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(str::to_string)
+            .collect(),
+        Ok(Value::String(one)) => vec![one],
+        _ => vec![text],
+    };
+    let mut out = Vec::new();
+    for part in parts.into_iter().filter(|p| !p.is_empty()) {
+        if bearer {
+            out.push(format!("Bearer {part}"));
+            out.push(part);
+        } else {
+            out.push(part.clone());
+            out.push(format!("Bearer {part}"));
+        }
+    }
+    out
+}
+
 fn sc_http_error(status: u16) -> String {
     match status {
-        401 | 403 => "SoundCloud: требуется вход (L) или доступ ограничен".into(),
+        401 | 403 => format!("SoundCloud: требуется вход (L) или доступ ограничен (HTTP {status})"),
         404 => "SoundCloud: трек или коллекция не найдены".into(),
         429 => "SoundCloud: слишком много запросов, попробуй чуть позже".into(),
         code => format!("SoundCloud: HTTP {code}"),
@@ -785,6 +868,16 @@ fn sc_http_error(status: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_candidates_split_cookie_array() {
+        let raw = "%5B%22aaa%22%2C%22bbb%22%5D";
+        assert_eq!(
+            token_candidates(raw),
+            vec!["aaa", "Bearer aaa", "bbb", "Bearer bbb"]
+        );
+        assert_eq!(token_candidates("OAuth 2-1-x"), vec!["2-1-x", "Bearer 2-1-x"]);
+    }
 
     #[test]
     fn extracts_client_id_and_asset_scripts() {

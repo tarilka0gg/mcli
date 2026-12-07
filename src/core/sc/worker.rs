@@ -114,19 +114,30 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                     ));
                     continue;
                 }
-                api.set_token(Some(cleaned.clone()), None);
-                match api.me() {
-                    Ok(user) => {
+                let mut last_err = String::new();
+                let mut signed_in = None;
+                for candidate in super::api::token_candidates(&cleaned) {
+                    api.set_token(Some(candidate.clone()), None);
+                    match api.me() {
+                        Ok(user) => {
+                            signed_in = Some((candidate, user));
+                            break;
+                        }
+                        Err(err) => last_err = err,
+                    }
+                }
+                match signed_in {
+                    Some((token, user)) => {
                         let _ = store.save(&StoredScSession {
-                            token: cleaned,
+                            token,
                             user_id: Some(user.id.clone()),
                             username: Some(user.username.clone()),
                         });
                         let _ = res_tx.send(ScResponse::SignedIn(user));
                     }
-                    Err(err) => {
+                    None => {
                         api.set_token(None, None);
-                        let _ = res_tx.send(ScResponse::AuthError(err));
+                        let _ = res_tx.send(ScResponse::AuthError(last_err));
                     }
                 }
             }
