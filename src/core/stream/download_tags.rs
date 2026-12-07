@@ -37,6 +37,7 @@ pub(crate) struct Tags {
     pub(crate) artist: String,
     pub(crate) album: String,
     pub(crate) year: Option<u32>,
+    pub(crate) track: Option<u32>,
 }
 
 fn first_text(candidates: &[Option<&str>]) -> String {
@@ -74,6 +75,7 @@ impl DownloadInfo {
             ]),
             album: first_text(&[self.album.as_deref()]),
             year,
+            track: None,
         }
     }
 
@@ -146,6 +148,9 @@ pub(crate) fn write_tags(
     if !tags.album.is_empty() {
         tag.set_album(tags.album.clone());
     }
+    if let Some(track) = tags.track {
+        tag.set_track(track);
+    }
     if let Some(year) = tags.year {
         tag.insert_text(ItemKey::RecordingDate, year.to_string());
     }
@@ -157,7 +162,7 @@ pub(crate) fn write_tags(
     Ok(())
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::art::load_embedded_picture;
     use crate::core::library::{inspect_file, tests::TestLibrary};
@@ -165,7 +170,7 @@ mod tests {
     use image::{Rgb, RgbImage};
     use std::collections::HashMap;
 
-    const MP3: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.mp3");
+    pub(crate) const MP3: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.mp3");
     const M4A: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.m4a");
     const OPUS: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.opus");
     const OGG: &[u8] = include_bytes!("../../../tests/fixtures/download/tone.ogg");
@@ -204,6 +209,7 @@ mod tests {
             artist: "Группа".into(),
             album: "Альбом".into(),
             year: Some(2024),
+            track: None,
         };
         let downloaded = fixture.file("source.webm", WEBM);
         let converted = fixture.0.join("from-webm.opus");

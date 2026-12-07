@@ -4,7 +4,9 @@
 
 use crate::core::sc::api::ScApi;
 use crate::core::sc::model::ScTrackItem;
-use crate::core::sc::save::{SaveOutcome, sanitize_file_name, save_folder_cover, save_track};
+use crate::core::sc::save::{
+    SaveOutcome, sanitize_file_name, save_folder_cover, save_track, write_ordered_playlist,
+};
 use crate::core::sc::secrets::ScSecretStore;
 use crate::core::types::YtTrackItem;
 use crate::core::ytm::session::Session;
@@ -83,11 +85,11 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
             SaveJob::PlayedSc { item, root } => {
                 load_token(&store, &mut api);
                 let known = vec![root.join(SC_FOLDER)];
-                match save_track(&mut api, &item, &root, "SoundCloud", &known) {
+                match save_track(&mut api, &item, &root, "SoundCloud", None, &known) {
                     Ok(SaveOutcome::Saved(path)) => {
                         let _ = events.send(SaveEvent::Saved(path));
                     }
-                    Ok(SaveOutcome::AlreadyPresent) => {}
+                    Ok(SaveOutcome::AlreadyPresent(_)) => {}
                     Err(err) => status(format!("Не сохранено «{}»: {err}", item.title)),
                 }
             }
@@ -169,19 +171,27 @@ fn save_all(
         tally.failed += items.len();
         return;
     }
+    let mut ordered = Vec::new();
     for (index, item) in items.iter().enumerate() {
         let _ = events.send(SaveEvent::Status(format!(
             "SoundCloud → {album}: {}/{}",
             index + 1,
             items.len()
         )));
-        match save_track(api, item, &dir, album, &[]) {
-            Ok(SaveOutcome::Saved(path)) => {
-                tally.saved += 1;
-                let _ = events.send(SaveEvent::Saved(path));
+        let track = u32::try_from(index + 1).ok();
+        match save_track(api, item, &dir, album, track, &[]) {
+            Ok(outcome) => {
+                ordered.push((outcome.path().to_path_buf(), item));
+                match outcome {
+                    SaveOutcome::Saved(path) => {
+                        tally.saved += 1;
+                        let _ = events.send(SaveEvent::Saved(path));
+                    }
+                    SaveOutcome::AlreadyPresent(_) => tally.present += 1,
+                }
             }
-            Ok(SaveOutcome::AlreadyPresent) => tally.present += 1,
             Err(_) => tally.failed += 1,
         }
     }
+    write_ordered_playlist(&dir, album, &ordered);
 }

@@ -13,7 +13,15 @@ const MAX_COVER: u64 = 8 * 1024 * 1024;
 
 pub enum SaveOutcome {
     Saved(PathBuf),
-    AlreadyPresent,
+    AlreadyPresent(PathBuf),
+}
+
+impl SaveOutcome {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Saved(path) | Self::AlreadyPresent(path) => path,
+        }
+    }
 }
 
 /// `[sc-123]`: the marker that makes a saved file recognisable on the next run.
@@ -85,19 +93,33 @@ fn find_in(dir: &Path, marker: &str, depth: usize) -> Option<PathBuf> {
 }
 
 /// Downloads `item` into `dir` unless a file with its marker already exists in
-/// one of `known_dirs` (or `dir`). Tags title/artist/album and embeds the cover.
+/// one of `known_dirs` (or `dir`). Tags title/artist/album/track number and
+/// embeds the cover. `track` keeps SoundCloud's order (1 = first in the list);
+/// an existing file in `dir` gets its track number refreshed.
 pub fn save_track(
     api: &mut ScApi,
     item: &ScTrackItem,
     dir: &Path,
     album: &str,
+    track: Option<u32>,
     known_dirs: &[PathBuf],
 ) -> Result<SaveOutcome, String> {
     let marker = marker(item);
-    let mut search = known_dirs.to_vec();
-    search.push(dir.to_path_buf());
-    if find_existing(&search, &marker, 4).is_some() {
-        return Ok(SaveOutcome::AlreadyPresent);
+    let tags = Tags {
+        title: item.title.clone(),
+        artist: item.artist.clone(),
+        album: album.to_string(),
+        year: None,
+        track,
+    };
+    if let Some(existing) = find_existing(&[dir.to_path_buf()], &marker, 0) {
+        if track.is_some() {
+            let _ = write_tags(&existing, &tags, None);
+        }
+        return Ok(SaveOutcome::AlreadyPresent(existing));
+    }
+    if let Some(existing) = find_existing(known_dirs, &marker, 4) {
+        return Ok(SaveOutcome::AlreadyPresent(existing));
     }
     let resolved = api.resolve_audio(item)?;
     let ext = match &resolved {
@@ -121,12 +143,6 @@ pub fn save_track(
     }
 
     let cover = cover_bytes(api, item.artwork_url.as_deref()).and_then(front_cover);
-    let tags = Tags {
-        title: item.title.clone(),
-        artist: item.artist.clone(),
-        album: album.to_string(),
-        year: None,
-    };
     if write_tags(&tmp, &tags, cover.clone()).is_err() && ext == "m4a" && remux_m4a(&tmp) {
         // HLS AAC arrives as fragmented MP4; a plain remux makes it taggable.
         let _ = write_tags(&tmp, &tags, cover);
@@ -193,6 +209,24 @@ pub fn save_folder_cover(api: &ScApi, playlist: &ScPlaylist, first: Option<&ScTr
     let _ = fs::write(dir.join(name), bytes);
 }
 
+/// Writes `<name>.m3u8` listing `files` in SoundCloud order (paths relative to `dir`).
+pub fn write_ordered_playlist(dir: &Path, name: &str, files: &[(PathBuf, &ScTrackItem)]) {
+    let mut text = String::from("#EXTM3U\n");
+    for (path, item) in files {
+        let Ok(relative) = path.strip_prefix(dir) else {
+            continue;
+        };
+        let seconds = item.duration_ms.map_or(-1, |ms| (ms / 1000) as i64);
+        text.push_str(&format!(
+            "#EXTINF:{seconds},{} - {}\n{}\n",
+            item.artist,
+            item.title,
+            relative.display()
+        ));
+    }
+    let _ = fs::write(dir.join(format!("{}.m3u8", sanitize_file_name(name))), text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +271,7 @@ mod tests {
             artist: "A".into(),
             album: "Likes".into(),
             year: None,
+            track: Some(3),
         };
         if write_tags(&path, &tags, None).is_err() {
             assert!(remux_m4a(&path));
@@ -244,6 +279,30 @@ mod tests {
         }
         let meta = crate::core::library::inspect_file(&path, &Default::default()).unwrap();
         assert_eq!((meta.title.as_str(), meta.album.as_str()), ("T", "Likes"));
+        assert_eq!(meta.track_number, Some(3));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ordered_playlist_keeps_soundcloud_order() {
+        let dir = std::env::temp_dir().join(format!("mc-m3u-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (newest, older) = (item("2", "B", "Newest"), item("1", "A", "Older"));
+        let files: Vec<_> = [&newest, &older]
+            .iter()
+            .map(|track| {
+                let path = dir.join(format!("{}.mp3", file_stem(track)));
+                fs::write(&path, crate::core::stream::download_tags::tests::MP3).unwrap();
+                (path, *track)
+            })
+            .collect();
+        write_ordered_playlist(&dir, "Likes", &files);
+        let entries = crate::core::library::playlists::import(&dir.join("Likes.m3u8")).unwrap();
+        let names: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.playable_path().unwrap().to_path_buf())
+            .collect();
+        assert_eq!(names, [files[0].0.clone(), files[1].0.clone()]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
