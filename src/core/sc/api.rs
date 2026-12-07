@@ -48,6 +48,14 @@ pub struct ScApi {
 }
 
 impl ScApi {
+    /// A second client with the same login, for parallel downloads.
+    pub fn fork(&self) -> Self {
+        let mut other = Self::new(self.cache_dir.clone(), self.token.clone());
+        other.user_id = self.user_id.clone();
+        other.client_id = self.client_id.clone();
+        other
+    }
+
     pub fn new(cache_dir: PathBuf, token: Option<String>) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(10)))

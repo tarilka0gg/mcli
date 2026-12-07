@@ -111,6 +111,8 @@ pub fn save_track(
         album: album.to_string(),
         year: None,
         track,
+        // One album per list in the library, not one per uploader.
+        album_artist: Some("SoundCloud".into()),
     };
     if let Some(existing) = find_existing(&[dir.to_path_buf()], &marker, 0) {
         if track.is_some() {
@@ -153,7 +155,6 @@ pub fn save_track(
         let _ = fs::remove_file(&tmp);
         "Не удалось сохранить трек".to_string()
     })?;
-    let _ = fs::remove_dir(&staging);
     Ok(SaveOutcome::Saved(final_path))
 }
 
@@ -272,6 +273,7 @@ mod tests {
             album: "Likes".into(),
             year: None,
             track: Some(3),
+            album_artist: Some("SoundCloud".into()),
         };
         if write_tags(&path, &tags, None).is_err() {
             assert!(remux_m4a(&path));
@@ -280,6 +282,7 @@ mod tests {
         let meta = crate::core::library::inspect_file(&path, &Default::default()).unwrap();
         assert_eq!((meta.title.as_str(), meta.album.as_str()), ("T", "Likes"));
         assert_eq!(meta.track_number, Some(3));
+        assert_eq!(meta.album_artist.as_deref(), Some("SoundCloud"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

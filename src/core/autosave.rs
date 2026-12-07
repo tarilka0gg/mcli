@@ -5,7 +5,7 @@
 use crate::core::sc::api::ScApi;
 use crate::core::sc::model::ScTrackItem;
 use crate::core::sc::save::{
-    SaveOutcome, sanitize_file_name, save_folder_cover, save_track, write_ordered_playlist,
+    STAGING, SaveOutcome, sanitize_file_name, save_folder_cover, save_track, write_ordered_playlist,
 };
 use crate::core::sc::secrets::ScSecretStore;
 use crate::core::types::YtTrackItem;
@@ -85,7 +85,9 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
             SaveJob::PlayedSc { item, root } => {
                 load_token(&store, &mut api);
                 let known = vec![root.join(SC_FOLDER)];
-                match save_track(&mut api, &item, &root, "SoundCloud", None, &known) {
+                let saved = save_track(&mut api, &item, &root, "SoundCloud", None, &known);
+                let _ = std::fs::remove_dir(root.join(STAGING));
+                match saved {
                     Ok(SaveOutcome::Saved(path)) => {
                         let _ = events.send(SaveEvent::Saved(path));
                     }
@@ -159,6 +161,10 @@ fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<Save
     ));
 }
 
+/// Parallel downloads per list: SoundCloud serves HLS as many small segments,
+/// so one track at a time is mostly waiting on round trips.
+const SYNC_WORKERS: usize = 4;
+
 fn save_all(
     api: &mut ScApi,
     items: &[ScTrackItem],
@@ -167,31 +173,58 @@ fn save_all(
     tally: &mut Tally,
     events: &Sender<SaveEvent>,
 ) {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     if std::fs::create_dir_all(&dir).is_err() {
         tally.failed += items.len();
         return;
     }
-    let mut ordered = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let _ = events.send(SaveEvent::Status(format!(
-            "SoundCloud → {album}: {}/{}",
-            index + 1,
-            items.len()
-        )));
-        let track = u32::try_from(index + 1).ok();
-        match save_track(api, item, &dir, album, track, &[]) {
-            Ok(outcome) => {
-                ordered.push((outcome.path().to_path_buf(), item));
-                match outcome {
-                    SaveOutcome::Saved(path) => {
-                        tally.saved += 1;
-                        let _ = events.send(SaveEvent::Saved(path));
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<SaveOutcome>>> =
+        Mutex::new((0..items.len()).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..SYNC_WORKERS.min(items.len()) {
+            let mut api = api.fork();
+            let (next, done, results, dir) = (&next, &done, &results, &dir);
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    let track = u32::try_from(index + 1).ok();
+                    let outcome = save_track(&mut api, item, dir, album, track, &[]).ok();
+                    if let Some(SaveOutcome::Saved(path)) = &outcome {
+                        let _ = events.send(SaveEvent::Saved(path.clone()));
                     }
+                    if let Ok(mut results) = results.lock() {
+                        results[index] = outcome;
+                    }
+                    let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    let _ = events.send(SaveEvent::Status(format!(
+                        "SoundCloud → {album}: {finished}/{}",
+                        items.len()
+                    )));
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap_or_default();
+    let mut ordered = Vec::new();
+    for (item, outcome) in items.iter().zip(results) {
+        match outcome {
+            Some(outcome) => {
+                match outcome {
+                    SaveOutcome::Saved(_) => tally.saved += 1,
                     SaveOutcome::AlreadyPresent(_) => tally.present += 1,
                 }
+                ordered.push((outcome.path().to_path_buf(), item));
             }
-            Err(_) => tally.failed += 1,
+            None => tally.failed += 1,
         }
     }
     write_ordered_playlist(&dir, album, &ordered);
+    // Workers share the staging folder, so it is removed only once all are done.
+    let _ = std::fs::remove_dir(dir.join(STAGING));
 }
