@@ -346,9 +346,6 @@ fn pull_stereo_frame(
                 break;
             }
             None => {
-                if !paused {
-                    shared.underruns.fetch_add(1, Ordering::Relaxed);
-                }
                 return (0.0, 0.0);
             }
         }

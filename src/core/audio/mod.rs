@@ -8,7 +8,7 @@ use crate::core::stream::http_source::HttpAudioError;
 pub mod eq;
 use crate::core::types::{
     AnalysisConsumer, AudioCommand, AudioEvent, OutputFormatInfo, OutputMode, Playable,
-    PlaybackSnapshot, SourceFormatInfo, TrackId, TrackSource, TransportState,
+    PlaybackSnapshot, TrackId, TrackSource, TransportState,
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use decode::{DecodeStep, TrackDecoder};
@@ -25,15 +25,12 @@ use std::time::{Duration, Instant};
 pub const BLOCK_FRAMES: usize = 256;
 pub const MAX_CHANNELS: usize = 2;
 
-#[allow(dead_code)]
 #[derive(Clone)]
 pub struct PcmBlock {
     pub generation: u64,
     pub track_id: TrackId,
     pub start_ms: u64,
-    pub end_ms: u64,
     pub valid_frames: usize,
-    pub is_track_start: bool,
     pub is_track_end: bool,
     pub transition: Option<QueueTransition>,
     pub samples: [f32; BLOCK_FRAMES * MAX_CHANNELS],
@@ -45,9 +42,7 @@ impl Default for PcmBlock {
             generation: 0,
             track_id: 0,
             start_ms: 0,
-            end_ms: 0,
             valid_frames: 0,
-            is_track_start: false,
             is_track_end: false,
             transition: None,
             samples: [0.0; BLOCK_FRAMES * MAX_CHANNELS],
@@ -74,6 +69,27 @@ impl ActiveOutput {
         }
     }
 
+    fn set_running(&self, running: bool) {
+        match self {
+            Self::Shared(output) => output.set_running(running),
+            #[cfg(windows)]
+            Self::Exclusive(_) => {}
+            #[cfg(test)]
+            Self::Simulated(..) => {}
+        }
+    }
+
+    /// Exclusive and simulated outputs are never stopped.
+    fn is_running(&self) -> bool {
+        match self {
+            Self::Shared(output) => output.is_running(),
+            #[cfg(windows)]
+            Self::Exclusive(_) => true,
+            #[cfg(test)]
+            Self::Simulated(..) => true,
+        }
+    }
+
     fn take_failure(&self) -> Option<String> {
         match self {
             Self::Shared(output) => output.take_failure(),
@@ -97,7 +113,6 @@ pub struct AudioEngine {
 struct SnapshotMeta {
     duration_ms: Option<u64>,
     output_format: Option<OutputFormatInfo>,
-    source_format: Option<SourceFormatInfo>,
     seekable: bool,
     state: TransportState,
 }
@@ -145,10 +160,7 @@ impl AudioEngine {
             m.output_format = Some(out_info);
         }
         if let Some(message) = fallback_msg {
-            let _ = evt_tx.send(AudioEvent::Error {
-                message,
-                recoverable: true,
-            });
+            let _ = evt_tx.send(AudioEvent::Error { message });
         }
 
         let shared_clone = shared_state.clone();
@@ -241,7 +253,7 @@ impl AudioEngine {
                     shared
                         .current_track_id
                         .store(block.track_id, Ordering::Relaxed);
-                    shared.position_ms.store(block.end_ms, Ordering::Release);
+                    shared.position_ms.store(block.start_ms, Ordering::Release);
                 }
                 return Some(block);
             }
@@ -293,14 +305,10 @@ impl AudioEngine {
             } else {
                 Some(track_raw)
             },
-            generation: self.shared_state.active_generation.load(Ordering::Relaxed),
             position_ms: self.shared_state.position_ms.load(Ordering::Relaxed),
             duration_ms: meta.duration_ms,
             state: meta.state,
-            volume: self.shared_state.volume_linear_ui(),
-            underruns: self.shared_state.underruns.load(Ordering::Relaxed),
             output_format: meta.output_format,
-            source_format: meta.source_format,
             seekable: meta.seekable,
         }
     }
@@ -367,10 +375,8 @@ fn reconnect_track(
     playable: &Playable,
     format: &OutputFormatInfo,
     position: u64,
-    icy_tx: Sender<String>,
 ) -> Result<(TrackDecoder, u64), decode::DecodeError> {
-    let mut decoder =
-        TrackDecoder::open(playable, format.sample_rate, format.channels, Some(icy_tx))?;
+    let mut decoder = TrackDecoder::open(playable, format.sample_rate, format.channels)?;
     let position = if position > 0 && decoder.capabilities().seekable {
         decoder.seek_ms(position)?
     } else {
@@ -405,34 +411,43 @@ fn run_control_loop(
     let mut last_reported_ended_gen: u64 = 0;
     let mut end_queued = false;
     let mut last_recovery: Option<Instant> = None;
+    // The device stream is stopped after a short silence so an idle or paused
+    // player causes no wakeups; it restarts as soon as audio is wanted again.
+    let mut silent_since: Option<Instant> = None;
 
-    let (icy_tx, icy_rx) = bounded::<String>(16);
-
-    let set_state = |state: TransportState,
-                     meta: &Arc<std::sync::Mutex<SnapshotMeta>>,
-                     evt_tx: &Sender<AudioEvent>| {
+    let set_state = |state: TransportState, meta: &Arc<std::sync::Mutex<SnapshotMeta>>| {
         if let Ok(mut m) = meta.lock() {
-            if m.state == state {
-                return;
-            }
             m.state = state;
         }
-        let _ = evt_tx.send(AudioEvent::TransportChanged(state));
     };
 
     loop {
-        // Forward any ICY stream title updates from live radio
-        while let Ok(title) = icy_rx.try_recv() {
-            let _ = evt_tx.send(AudioEvent::StreamMetadata { title });
-        }
-
         let mut pending_seek: Option<(u64, u64)> = None;
         let mut pending_vol: Option<f32> = None;
         let mut should_exit = false;
 
+        let mut output_stopped = false;
+        if let Some(active) = output.as_ref() {
+            if !shared.paused.load(Ordering::Acquire) {
+                silent_since = None;
+                if !active.is_running() {
+                    active.set_running(true);
+                }
+            } else if active.is_running() {
+                // Let the pause fade-out finish before stopping the device.
+                let since = *silent_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(300) {
+                    active.set_running(false);
+                }
+            }
+            output_stopped = !active.is_running();
+        }
+
         // The output ring holds ~0.5 s; commands wake the loop immediately anyway.
         let poll_timeout = if current.is_some() && playing {
             Duration::from_millis(10)
+        } else if output_stopped {
+            Duration::from_secs(1)
         } else {
             Duration::from_millis(15)
         };
@@ -458,21 +473,16 @@ fn run_control_loop(
                 TransitionStatus::Consumed => {
                     let (transition, playable, decoder) = pending_transition.take().unwrap();
                     let capabilities = decoder.capabilities();
-                    let source_format = decoder.source_format().clone();
                     active_track_id = Some(playable.track_id);
                     current_playable = Some(playable);
                     current = Some(decoder);
                     if let Ok(mut m) = meta.lock() {
                         m.duration_ms = capabilities.duration_ms;
-                        m.source_format = Some(source_format.clone());
                         m.seekable = capabilities.seekable;
                     }
                     let _ = evt_tx.send(AudioEvent::TrackChanged {
                         transition,
                         track_id: active_track_id.unwrap(),
-                        source_format,
-                        capabilities,
-                        generation,
                     });
                 }
                 TransitionStatus::Cancelled => pending_transition = None,
@@ -524,7 +534,6 @@ fn run_control_loop(
                                 TransportState::Playing
                             },
                             &meta,
-                            &evt_tx,
                         );
                     }
                 }
@@ -591,7 +600,6 @@ fn run_control_loop(
                                     playable,
                                     opened.output.info(),
                                     resume_ms,
-                                    icy_tx.clone(),
                                 )
                             })
                             .transpose();
@@ -632,7 +640,6 @@ fn run_control_loop(
                                 if let Ok(mut m) = meta.lock() {
                                     m.seekable = caps.seekable;
                                     m.duration_ms = caps.duration_ms;
-                                    m.source_format = Some(decoder.source_format().clone());
                                 }
                                 current = Some(decoder);
                                 shared.position_ms.store(position, Ordering::Release);
@@ -663,19 +670,15 @@ fn run_control_loop(
                                     error,
                                     active_request_id,
                                     active_track_id.unwrap_or(0),
-                                    resume_ms,
-                                    playing,
                                 );
                                 current = None;
                                 playing = false;
-                                set_state(TransportState::Stopped, &meta, &evt_tx);
+                                set_state(TransportState::Stopped, &meta);
                             }
                             if restarted_vod {
                                 let _ = evt_tx.send(AudioEvent::Error {
-                                    message:
-                                        "The stream cannot seek and plays from the start"
-                                            .into(),
-                                    recoverable: true,
+                                    message: "The stream cannot seek and plays from the start"
+                                        .into(),
                                 });
                             }
                         }
@@ -732,7 +735,7 @@ fn run_control_loop(
                                 pending_transition = None;
                                 end_queued = false;
                                 if current.is_some() {
-                                    set_state(TransportState::Paused, &meta, &evt_tx);
+                                    set_state(TransportState::Paused, &meta);
                                 }
                             }
                             if let Some(request_id) = request_id {
@@ -767,10 +770,9 @@ fn run_control_loop(
                     playing = false;
                     if let Ok(mut m) = meta.lock() {
                         m.duration_ms = None;
-                        m.source_format = None;
                         m.seekable = false;
                     }
-                    set_state(TransportState::Stopped, &meta, &evt_tx);
+                    set_state(TransportState::Stopped, &meta);
                 }
                 AudioCommand::PrimeNext {
                     playable,
@@ -781,7 +783,7 @@ fn run_control_loop(
                         && transition.queue_revision == shared.current_queue_revision()
                         && matches!(p.source, crate::core::types::TrackSource::Local(_))
                         && let Ok(dec) =
-                            TrackDecoder::open(&p, out_info.sample_rate, out_info.channels, None)
+                            TrackDecoder::open(&p, out_info.sample_rate, out_info.channels)
                     {
                         primed = Some((transition, p, dec));
                     }
@@ -803,13 +805,12 @@ fn run_control_loop(
                         .store(generation, Ordering::Release);
                     shared.paused.store(true, Ordering::Release);
                     primed = None;
-                    set_state(TransportState::Buffering, &meta, &evt_tx);
+                    set_state(TransportState::Buffering, &meta);
 
                     let opened = TrackDecoder::open_with_options(
                         &playable,
                         out_info.sample_rate,
                         out_info.channels,
-                        Some(icy_tx.clone()),
                         stream_open.as_ref(),
                     )
                     .and_then(|mut decoder| {
@@ -837,7 +838,6 @@ fn run_control_loop(
                     match opened {
                         Ok((dec, position)) => {
                             let caps = dec.capabilities();
-                            let src_fmt = dec.source_format().clone();
                             active_track_id = Some(playable.track_id);
                             current_playable = Some(playable.clone());
                             shared
@@ -846,20 +846,13 @@ fn run_control_loop(
                             shared.position_ms.store(position, Ordering::Release);
                             if let Ok(mut m) = meta.lock() {
                                 m.duration_ms = caps.duration_ms;
-                                m.source_format = Some(src_fmt.clone());
                                 m.seekable = caps.seekable;
                             }
                             current = Some(dec);
 
                             playing = autoplay && output.is_some();
                             shared.paused.store(!playing, Ordering::Release);
-                            let _ = evt_tx.send(AudioEvent::Opened {
-                                track_id: playable.track_id,
-                                capabilities: caps,
-                                source_format: src_fmt,
-                                generation,
-                                request_id,
-                            });
+                            let _ = evt_tx.send(AudioEvent::Opened { request_id });
                             set_state(
                                 if playing {
                                     TransportState::Playing
@@ -867,7 +860,6 @@ fn run_control_loop(
                                     TransportState::Paused
                                 },
                                 &meta,
-                                &evt_tx,
                             );
                         }
                         Err(e) => {
@@ -875,14 +867,12 @@ fn run_control_loop(
                             current_playable = None;
                             active_track_id = None;
                             playing = false;
-                            set_state(TransportState::Stopped, &meta, &evt_tx);
+                            set_state(TransportState::Stopped, &meta);
                             report_source_error(
                                 &evt_tx,
                                 e,
                                 request_id,
                                 playable.track_id,
-                                resume_ms.unwrap_or(0),
-                                autoplay,
                             );
                         }
                     }
@@ -923,14 +913,12 @@ fn run_control_loop(
                         e,
                         active_request_id,
                         active_track_id.unwrap_or(0),
-                        shared.position_ms.load(Ordering::Acquire),
-                        playing,
                     );
                     if source_failed {
                         current = None;
                         playing = false;
                         shared.paused.store(true, Ordering::Release);
-                        set_state(TransportState::Stopped, &meta, &evt_tx);
+                        set_state(TransportState::Stopped, &meta);
                     }
                 }
             }
@@ -944,7 +932,7 @@ fn run_control_loop(
             if let Some(tid) = active_track_id {
                 playing = false;
                 shared.paused.store(true, Ordering::Release);
-                set_state(TransportState::Stopped, &meta, &evt_tx);
+                set_state(TransportState::Stopped, &meta);
                 let _ = evt_tx.send(AudioEvent::Ended {
                     track_id: tid,
                     request_id: active_request_id,
@@ -987,18 +975,14 @@ fn run_control_loop(
                         break;
                     }
                     DecodeStep::Error(e) => {
-                        let autoplay = playing;
                         playing = false;
                         shared.paused.store(true, Ordering::Release);
-                        let position_ms = shared.position_ms.load(Ordering::Acquire);
-                        set_state(TransportState::Stopped, &meta, &evt_tx);
+                        set_state(TransportState::Stopped, &meta);
                         report_source_error(
                             &evt_tx,
                             e,
                             active_request_id,
                             active_track_id.unwrap_or(0),
-                            position_ms,
-                            autoplay,
                         );
                         current = None;
                         break;
@@ -1014,22 +998,26 @@ fn report_source_error(
     error: decode::DecodeError,
     request_id: u64,
     track_id: TrackId,
-    position_ms: u64,
-    autoplay: bool,
 ) {
     if !matches!(error, decode::DecodeError::Http(HttpAudioError::Cancelled)) {
         let _ = events.send(AudioEvent::SourceFailed {
             error,
             request_id,
             track_id,
-            position_ms,
-            autoplay,
         });
     }
 }
 
 #[cfg(test)]
 mod tests {
+    fn wait_for_state(meta: &std::sync::Mutex<SnapshotMeta>, state: TransportState) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while meta.lock().unwrap().state != state {
+            assert!(Instant::now() < deadline, "state never became {state:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     use super::*;
     use crate::core::fft::{AudioAnalyzer, FFT_SIZE};
     use std::io::{BufRead, BufReader, Write};
@@ -1278,8 +1266,6 @@ mod tests {
                     playable: Playable {
                         track_id: 7,
                         source: TrackSource::Local(path.clone()),
-                        title: "fixture".into(),
-                        artist: String::new(),
                         duration_ms: Some(2000),
                     },
                     autoplay,
@@ -1290,16 +1276,9 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 evt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-                AudioEvent::TransportChanged(TransportState::Buffering)
-            ));
-            assert!(matches!(
-                evt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
                 AudioEvent::Opened { .. }
             ));
-            assert!(
-                matches!(evt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-                AudioEvent::TransportChanged(state) if state == playing_state)
-            );
+            wait_for_state(&meta, playing_state);
             let generation = shared.active_generation.load(Ordering::Acquire);
             failure_tx.send("DAC disconnected".into()).unwrap();
 
@@ -1339,9 +1318,7 @@ mod tests {
                 assert_eq!(meta.lock().unwrap().state, TransportState::Paused);
                 assert!(shared.paused.load(Ordering::Acquire));
                 cmd_tx.send(AudioCommand::SetPaused(false)).unwrap();
-                wait(|event| {
-                    matches!(event, AudioEvent::TransportChanged(TransportState::Playing))
-                });
+                wait_for_state(&meta, TransportState::Playing);
             }
             assert_eq!(shared.position_ms.load(Ordering::Acquire), 1200);
             assert_eq!(shared.current_track_id.load(Ordering::Acquire), 7);
@@ -1405,8 +1382,6 @@ mod tests {
                     headers: Vec::new(),
                     cover_url: None,
                 },
-                title: "fixture".into(),
-                artist: String::new(),
                 duration_ms: Some(2000),
             };
             let format = OutputFormatInfo {
@@ -1415,9 +1390,7 @@ mod tests {
                 channels: 1,
                 mode: OutputMode::Shared,
             };
-            let (icy_tx, _) = bounded(1);
-            let (mut decoder, position) =
-                reconnect_track(&playable, &format, 1500, icy_tx).unwrap();
+            let (mut decoder, position) = reconnect_track(&playable, &format, 1500).unwrap();
             assert_eq!(decoder.capabilities().seekable, seekable);
             assert_eq!(position, if seekable { 1500 } else { 0 });
             let DecodeStep::Block(block) = decoder.next_block(2) else {

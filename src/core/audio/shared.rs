@@ -35,7 +35,6 @@ pub struct OutputSharedState {
     pub ended_generation: AtomicU64,
     pub current_track_id: AtomicU64,
     pub position_ms: AtomicU64,
-    pub underruns: AtomicU64,
     pub paused: AtomicBool,
     pub(super) eq_gains: AtomicU64,
     volume_bits: AtomicU32,
@@ -50,7 +49,6 @@ impl OutputSharedState {
             ended_generation: AtomicU64::new(0),
             current_track_id: AtomicU64::new(0),
             position_ms: AtomicU64::new(0),
-            underruns: AtomicU64::new(0),
             paused: AtomicBool::new(true),
             eq_gains: AtomicU64::new(0),
             volume_bits: AtomicU32::new(initial_volume.clamp(0.0, 1.0).to_bits()),
@@ -157,7 +155,8 @@ pub fn list_output_devices() -> Vec<String> {
 
 #[cfg(not(target_os = "android"))]
 pub struct SharedOutput {
-    _stream: Stream,
+    stream: Stream,
+    running: std::cell::Cell<bool>,
     info: OutputFormatInfo,
     errors: Receiver<cpal::Error>,
 }
@@ -284,7 +283,8 @@ impl SharedOutput {
             .map_err(|e| format!("Could not start output stream: {e}"))?;
 
         Ok(Self {
-            _stream: stream,
+            stream,
+            running: std::cell::Cell::new(true),
             info,
             errors,
         })
@@ -296,6 +296,22 @@ impl SharedOutput {
 
     pub(super) fn take_failure(&self) -> Option<String> {
         self.errors.try_recv().ok().map(|error| error.to_string())
+    }
+
+    /// Starts or stops the device stream. A stopped stream costs no wakeups.
+    pub(super) fn set_running(&self, running: bool) {
+        let done = if running {
+            self.stream.play()
+        } else {
+            self.stream.pause()
+        };
+        if done.is_ok() {
+            self.running.set(running);
+        }
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.running.get()
     }
 }
 
@@ -388,8 +404,7 @@ impl CallbackState {
                     break;
                 }
                 None => {
-                    if !paused && !self.was_starved {
-                        self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                    if !paused {
                         self.was_starved = true;
                     }
                     return (0.0, 0.0);

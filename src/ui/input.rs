@@ -909,20 +909,8 @@ mod local_tests {
             panic!("no command")
         };
         assert_eq!(playable.source, TrackSource::Local(one.clone()));
-        let source_format = crate::core::types::SourceFormatInfo {
-            codec: "MP3".into(),
-            sample_rate: 48_000,
-            channels: 2,
-            bit_depth: None,
-        };
         events
-            .send(AudioEvent::Opened {
-                track_id: one_id,
-                request_id,
-                source_format: source_format.clone(),
-                capabilities: crate::core::types::SourceCapabilities::default(),
-                generation: 1,
-            })
+            .send(AudioEvent::Opened { request_id })
             .unwrap();
         app.tick(0.0);
         let AudioCommand::PrimeNext {
@@ -936,9 +924,6 @@ mod local_tests {
             .send(AudioEvent::TrackChanged {
                 transition,
                 track_id: one_id,
-                source_format,
-                capabilities: crate::core::types::SourceCapabilities::default(),
-                generation: 1,
             })
             .unwrap();
         app.tick(0.0);

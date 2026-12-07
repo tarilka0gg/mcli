@@ -21,10 +21,7 @@ pub struct LyricLine {
 pub enum LyricsState {
     #[default]
     Idle,
-    Loading {
-        #[allow(dead_code)]
-        track_id: TrackId,
-    },
+    Loading,
     Synced {
         lines: Vec<LyricLine>,
         source: String,
@@ -128,10 +125,6 @@ fn resolve_lyrics(agent: &ureq::Agent, req: &LyricsRequest) -> LyricsState {
         if let Some(state) = load_embedded_lyrics(path) {
             return state;
         }
-    }
-
-    if matches!(req.source, TrackSource::LiveStream { .. }) {
-        return LyricsState::Unavailable;
     }
 
     // 3. Local LRCLIB disk cache

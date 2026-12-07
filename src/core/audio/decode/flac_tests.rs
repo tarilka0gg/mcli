@@ -119,9 +119,7 @@ fn decodes_tagged_16_and_24_bit_flac_and_seeks_to_the_right_samples() {
         assert_eq!((cover.width(), cover.height()), (2, 3));
 
         let playable = Playable::from(&metadata);
-        let mut decoder = TrackDecoder::open(&playable, rate, 1, None).unwrap();
-        assert_eq!(decoder.source_format().sample_rate, rate);
-        assert_eq!(decoder.source_format().bit_depth, Some(bits));
+        let mut decoder = TrackDecoder::open(&playable, rate, 1).unwrap();
         assert!(decoder.capabilities().seekable);
         assert_eq!(decoder.capabilities().duration_ms, Some(duration));
 
@@ -177,7 +175,11 @@ fn paused_flac_can_seek_again_after_decoding_eof_and_ends_once() {
             }
         }
     };
-    wait(|event| matches!(event, AudioEvent::TransportChanged(TransportState::Paused)));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while audio.snapshot().state != TransportState::Paused {
+        assert!(Instant::now() < deadline, "never paused");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     // Let the control thread queue the entire remaining tail and its EOF marker.
     std::thread::sleep(Duration::from_millis(50));
     audio

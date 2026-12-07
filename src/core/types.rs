@@ -1,9 +1,7 @@
-#![allow(dead_code)]
 use crate::core::diagnostics::redact;
 use crate::core::queue::QueueTransition;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::Duration;
 
 pub type TrackId = u64;
 pub type RequestId = u64;
@@ -17,11 +15,6 @@ pub enum TrackSource {
         headers: Vec<(String, String)>,
         cover_url: Option<String>,
     },
-    LiveStream {
-        url: String,
-        station_name: String,
-        station_uuid: Option<String>,
-    },
 }
 
 impl std::fmt::Debug for TrackSource {
@@ -34,10 +27,6 @@ impl std::fmt::Debug for TrackSource {
             Self::HttpVod { ext, .. } => formatter
                 .debug_struct("HttpVod")
                 .field("ext", &redact(ext))
-                .finish_non_exhaustive(),
-            Self::LiveStream { station_name, .. } => formatter
-                .debug_struct("LiveStream")
-                .field("station_name", &redact(station_name))
                 .finish_non_exhaustive(),
         }
     }
@@ -103,17 +92,12 @@ impl TrackMeta {
         lossless_bonus + bits + sr + kbps
     }
 
-    pub fn duration(&self) -> Option<Duration> {
-        self.duration_ms.map(Duration::from_millis)
-    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Playable {
     pub track_id: TrackId,
     pub source: TrackSource,
-    pub title: String,
-    pub artist: String,
     pub duration_ms: Option<u64>,
 }
 
@@ -122,8 +106,6 @@ impl From<&TrackMeta> for Playable {
         Self {
             track_id: m.id,
             source: m.source.clone(),
-            title: m.title.clone(),
-            artist: m.artist.clone(),
             duration_ms: m.duration_ms,
         }
     }
@@ -132,7 +114,6 @@ impl From<&TrackMeta> for Playable {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SourceCapabilities {
     pub seekable: bool,
-    pub is_live: bool,
     pub duration_ms: Option<u64>,
 }
 
@@ -158,14 +139,6 @@ pub struct OutputFormatInfo {
     pub sample_rate: u32,
     pub channels: u16,
     pub mode: OutputMode,
-}
-
-#[derive(Debug, Clone)]
-pub struct SourceFormatInfo {
-    pub codec: String,
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub bit_depth: Option<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -202,13 +175,8 @@ pub type AnalysisConsumer = ringbuf::HeapCons<(f32, f32)>;
 
 pub enum AudioEvent {
     Opened {
-        track_id: TrackId,
-        capabilities: SourceCapabilities,
-        source_format: SourceFormatInfo,
-        generation: u64,
         request_id: RequestId,
     },
-    TransportChanged(TransportState),
     SeekCompleted {
         request_id: RequestId,
         actual_ms: u64,
@@ -216,12 +184,6 @@ pub enum AudioEvent {
     TrackChanged {
         transition: QueueTransition,
         track_id: TrackId,
-        source_format: SourceFormatInfo,
-        capabilities: SourceCapabilities,
-        generation: u64,
-    },
-    StreamMetadata {
-        title: String,
     },
     Ended {
         track_id: TrackId,
@@ -231,8 +193,6 @@ pub enum AudioEvent {
         error: crate::core::audio::decode::DecodeError,
         request_id: RequestId,
         track_id: TrackId,
-        position_ms: u64,
-        autoplay: bool,
     },
     DeviceConfirmed {
         request_id: RequestId,
@@ -253,21 +213,16 @@ pub enum AudioEvent {
     OutputUnavailable(String),
     Error {
         message: String,
-        recoverable: bool,
     },
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PlaybackSnapshot {
     pub track_id: Option<TrackId>,
-    pub generation: u64,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     pub state: TransportState,
-    pub volume: f32,
-    pub underruns: u64,
     pub output_format: Option<OutputFormatInfo>,
-    pub source_format: Option<SourceFormatInfo>,
     pub seekable: bool,
 }
 
@@ -362,13 +317,6 @@ impl RepeatMode {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::All => "All",
-            Self::One => "One",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

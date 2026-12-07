@@ -1,5 +1,4 @@
 pub mod http_source;
-pub mod icy;
 pub(crate) mod tags;
 
 use std::sync::Arc;

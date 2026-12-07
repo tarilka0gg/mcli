@@ -111,6 +111,13 @@ impl SharedOutput {
     pub(in crate::core::audio) fn take_failure(&self) -> Option<String> {
         self.errors.try_recv().ok()
     }
+
+    /// The pacat pipe has no pause; it is always running.
+    pub(in crate::core::audio) fn set_running(&self, _running: bool) {}
+
+    pub(in crate::core::audio) fn is_running(&self) -> bool {
+        true
+    }
 }
 
 impl Drop for SharedOutput {

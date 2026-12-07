@@ -1,9 +1,7 @@
 use crate::core::audio::{BLOCK_FRAMES, MAX_CHANNELS, PcmBlock};
 use crate::core::stream::http_source::{HttpAudioError, HttpOpenOptions, RangeMediaSource};
-use crate::core::stream::icy::LiveIcySource;
-use crate::core::types::{Playable, SourceCapabilities, SourceFormatInfo, TrackId, TrackSource};
+use crate::core::types::{Playable, SourceCapabilities, TrackId, TrackSource};
 use audioadapter_buffers::direct::SequentialSliceOfVecs;
-use crossbeam_channel::Sender;
 use rubato::{
     Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
     WindowFunction,
@@ -74,11 +72,9 @@ pub struct TrackDecoder {
     out_channels: usize,
     duration_ms: Option<u64>,
     seekable: bool,
-    is_live: bool,
     native_flac: bool,
     local_flac_path: Option<PathBuf>,
     skip_input_frames: usize,
-    source_format: SourceFormatInfo,
 
     // Scratch buffer for interleaved f32 samples from decoded packets
     decode_scratch: Vec<f32>,
@@ -94,7 +90,6 @@ pub struct TrackDecoder {
 
     emitted_out_frames: u64,
     base_ms: u64,
-    first_block: bool,
     eof_reached: bool,
 }
 
@@ -122,25 +117,18 @@ impl TrackDecoder {
         playable: &Playable,
         out_rate: u32,
         out_channels: u16,
-        icy_title_tx: Option<Sender<String>>,
     ) -> Result<Self, DecodeError> {
-        Self::open_with_options(playable, out_rate, out_channels, icy_title_tx, None)
+        Self::open_with_options(playable, out_rate, out_channels, None)
     }
 
     pub fn open_with_options(
         playable: &Playable,
         out_rate: u32,
         out_channels: u16,
-        icy_title_tx: Option<Sender<String>>,
         stream_open: Option<&HttpOpenOptions>,
     ) -> Result<Self, DecodeError> {
         let mut hint = Hint::new();
-        let (media_src, seekable, is_live, codec_fallback): (
-            Box<dyn MediaSource>,
-            bool,
-            bool,
-            String,
-        ) = match &playable.source {
+        let (media_src, seekable, codec_fallback): (Box<dyn MediaSource>, bool, String) = match &playable.source {
             TrackSource::Local(p) => {
                 let file = File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
                 let ext = p
@@ -151,7 +139,7 @@ impl TrackDecoder {
                 if !ext.is_empty() {
                     hint.with_extension(&ext);
                 }
-                (Box::new(file), true, false, ext.to_ascii_uppercase())
+                (Box::new(file), true, ext.to_ascii_uppercase())
             }
             TrackSource::HttpVod {
                 url, ext, headers, ..
@@ -166,25 +154,7 @@ impl TrackDecoder {
                 if !ext.is_empty() {
                     hint.with_extension(ext);
                 }
-                (Box::new(src), sk, false, ext.to_ascii_uppercase())
-            }
-            TrackSource::LiveStream { url, .. } => {
-                let src = LiveIcySource::open(url.clone(), icy_title_tx)?;
-                let label = if let Some(ref mime) = src.mime_hint {
-                    hint.mime_type(mime);
-                    if mime.contains("aac") {
-                        "AAC"
-                    } else if mime.contains("ogg") {
-                        "OGG"
-                    } else if mime.contains("flac") {
-                        "FLAC"
-                    } else {
-                        "MP3"
-                    }
-                } else {
-                    "RADIO"
-                };
-                (Box::new(src), false, true, label.to_string())
+                (Box::new(src), sk, ext.to_ascii_uppercase())
             }
         };
 
@@ -216,21 +186,10 @@ impl TrackDecoder {
             .clone();
 
         let src_rate = params.sample_rate.unwrap_or(44_100);
-        let src_channels = params
-            .channels
-            .as_ref()
-            .map(|c| c.count() as u16)
-            .unwrap_or(2);
-        let bit_depth = params.bits_per_sample.map(|b| b as u8);
-
-        let duration_ms = if is_live {
-            None
-        } else {
-            track
-                .num_frames
-                .map(|n| (n as u128 * 1000 / src_rate as u128) as u64)
-                .or(playable.duration_ms)
-        };
+        let duration_ms = track
+            .num_frames
+            .map(|n| (n as u128 * 1000 / src_rate as u128) as u64)
+            .or(playable.duration_ms);
 
         let registry = build_codec_registry();
         let decoder = registry
@@ -277,16 +236,9 @@ impl TrackDecoder {
             out_channels: out_ch,
             duration_ms,
             seekable,
-            is_live,
             native_flac,
             local_flac_path,
             skip_input_frames: 0,
-            source_format: SourceFormatInfo {
-                codec: codec_fallback,
-                sample_rate: src_rate,
-                channels: src_channels,
-                bit_depth,
-            },
             decode_scratch: Vec::with_capacity(8192),
             src_queue: VecDeque::with_capacity(8192),
             out_queue: VecDeque::with_capacity(8192),
@@ -296,7 +248,6 @@ impl TrackDecoder {
             resampler_out_buf,
             emitted_out_frames: 0,
             base_ms: 0,
-            first_block: true,
             eof_reached: false,
         })
     }
@@ -304,13 +255,8 @@ impl TrackDecoder {
     pub fn capabilities(&self) -> SourceCapabilities {
         SourceCapabilities {
             seekable: self.seekable,
-            is_live: self.is_live,
             duration_ms: self.duration_ms,
         }
-    }
-
-    pub fn source_format(&self) -> &SourceFormatInfo {
-        &self.source_format
     }
 
     pub fn seek_ms(&mut self, target_ms: u64) -> Result<u64, DecodeError> {
@@ -397,21 +343,16 @@ impl TrackDecoder {
         let start_ms =
             self.base_ms + (self.emitted_out_frames as u128 * 1000 / self.out_rate as u128) as u64;
         self.emitted_out_frames += valid_frames as u64;
-        let end_ms =
-            self.base_ms + (self.emitted_out_frames as u128 * 1000 / self.out_rate as u128) as u64;
 
         let mut block = PcmBlock {
             generation,
             track_id: self.track_id,
             start_ms,
-            end_ms,
             valid_frames,
-            is_track_start: self.first_block,
             is_track_end: false,
             transition: None,
             samples: [0.0; BLOCK_FRAMES * MAX_CHANNELS],
         };
-        self.first_block = false;
 
         for i in 0..(valid_frames * self.out_channels) {
             block.samples[i] = self.out_queue.pop_front().unwrap_or(0.0);
@@ -604,7 +545,7 @@ mod tests {
                     let meta = inspect_file(&path, &cache).expect("inspect_file should succeed");
                     let playable = Playable::from(&meta);
                     // Test with 48 kHz output (exercises resampler on 44.1 / 96 kHz tracks too)
-                    let mut dec = TrackDecoder::open(&playable, 48_000, 2, None)
+                    let mut dec = TrackDecoder::open(&playable, 48_000, 2)
                         .expect("TrackDecoder::open should succeed");
                     let mut frames = 0usize;
                     for _ in 0..8 {

@@ -94,7 +94,23 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Action {
     }
 }
 
+/// glibc gives every thread that allocates its own malloc arena; with a dozen
+/// mostly idle worker threads that is ~2-3 MB of RSS for nothing.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_malloc_arenas() {
+    const M_ARENA_MAX: i32 = -8;
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    // SAFETY: mallopt only adjusts allocator tuning; called before any thread starts.
+    unsafe {
+        mallopt(M_ARENA_MAX, 2);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    limit_malloc_arenas();
     std::panic::set_hook(Box::new(|info| {
         eprintln!("{}", core::diagnostics::redact(&info.to_string()));
         let backtrace = std::backtrace::Backtrace::capture();

@@ -816,8 +816,6 @@ pub(crate) mod tests {
         let server = Server::start(move |_| response("200 OK", "", &mdat_before_moov));
         let playable = Playable {
             track_id: 1,
-            title: "Test".into(),
-            artist: String::new(),
             duration_ms: None,
             source: TrackSource::HttpVod {
                 url: server.url.clone(),
@@ -826,7 +824,7 @@ pub(crate) mod tests {
                 cover_url: None,
             },
         };
-        let error = TrackDecoder::open(&playable, 48_000, 1, None)
+        let error = TrackDecoder::open(&playable, 48_000, 1)
             .err()
             .unwrap();
         assert!(

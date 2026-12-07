@@ -434,19 +434,6 @@ impl App {
                     track_id,
                     ..
                 } => self.handle_source_failed(error, request_id, track_id),
-                AudioEvent::StreamMetadata { title } => {
-                    if let Some(ref mut meta) = self.stream_now_playing
-                        && self.snapshot.track_id == Some(meta.id)
-                        && matches!(meta.source, TrackSource::LiveStream { .. })
-                    {
-                        if let Some((a, t)) = title.split_once(" - ") {
-                            meta.artist = a.trim().to_string();
-                            meta.title = t.trim().to_string();
-                        } else {
-                            meta.title = title;
-                        }
-                    }
-                }
                 AudioEvent::Error { message, .. } => {
                     self.set_status(message);
                 }
@@ -454,7 +441,6 @@ impl App {
                     request_id,
                     actual_ms,
                 } => self.handle_seek_completed(request_id, actual_ms),
-                AudioEvent::TransportChanged(_) => {}
                 AudioEvent::DeviceConfirmed {
                     request_id,
                     format,
@@ -529,7 +515,7 @@ impl App {
             self.lyrics_scroll = 0;
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
             if let Some(meta) = self.current_track().cloned() {
-                self.lyrics = LyricsState::Loading { track_id: meta.id };
+                self.lyrics = LyricsState::Loading;
                 let _ = self.lyrics_req_tx.try_send(LyricsRequest {
                     revision: self.lyrics_revision,
                     track_id: meta.id,

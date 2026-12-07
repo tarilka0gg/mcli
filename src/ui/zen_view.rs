@@ -445,7 +445,7 @@ fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![],
-        LyricsState::Loading { .. } => vec![Line::from(Span::styled("searching for lyrics...", dim_near))],
+        LyricsState::Loading => vec![Line::from(Span::styled("searching for lyrics...", dim_near))],
         LyricsState::Instrumental => vec![Line::from(Span::styled(
             "♪ instrumental",
             dim_near,
@@ -510,7 +510,7 @@ fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
             Line::from(""),
             Line::from(Span::styled("pick a track", far)),
         ],
-        LyricsState::Loading { .. } => vec![
+        LyricsState::Loading => vec![
             Line::from(""),
             Line::from(""),
             Line::from(Span::styled("searching for lyrics...", dim_prev_next)),

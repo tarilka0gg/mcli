@@ -466,8 +466,7 @@ fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTextur
         }
         TrackSource::HttpVod {
             cover_url: None, ..
-        }
-        | TrackSource::LiveStream { .. } => {}
+        } => {}
     }
     CoverTexture::procedural(track_id)
 }
