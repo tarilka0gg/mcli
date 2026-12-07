@@ -14,7 +14,6 @@ use crossterm::terminal::{
 };
 use crossterm::{cursor::Show, execute};
 use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
 use ratatui::widgets::Paragraph;
 use std::ffi::OsString;
 use std::io;
@@ -141,7 +140,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     // Stdout is line-buffered; a frame would otherwise flush on every newline.
-    let backend = CrosstermBackend::new(io::BufWriter::with_capacity(1 << 16, stdout));
+    let backend = ui::lean_backend::LeanBackend::new(io::BufWriter::with_capacity(1 << 16, stdout));
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
     terminal.draw(|frame| {
@@ -223,6 +222,9 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             app.graphics.present(terminal.backend_mut())?;
             io::Write::flush(terminal.backend_mut())?;
             for event in replay.by_ref() {
+                if matches!(event, event::Event::Resize(..)) {
+                    terminal.backend().forget_size();
+                }
                 ui::input::handle_event(&mut app, event);
                 if app.should_quit {
                     return Ok(());
@@ -233,10 +235,16 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             let timeout = app.frame_interval().saturating_sub(elapsed);
             if event::poll(timeout)? {
                 let evt = event::read()?;
+                if matches!(evt, event::Event::Resize(..)) {
+                    terminal.backend().forget_size();
+                }
                 ui::input::handle_event(&mut app, evt);
                 // Drain any queued input events in the same frame
                 while event::poll(Duration::ZERO)? {
                     let next = event::read()?;
+                    if matches!(next, event::Event::Resize(..)) {
+                        terminal.backend().forget_size();
+                    }
                     ui::input::handle_event(&mut app, next);
                     if app.should_quit {
                         break;

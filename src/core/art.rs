@@ -552,6 +552,8 @@ pub struct CoverRenderer {
     pub transition_t: f32,
     pub transition_seed: u64,
     pub frame: AsciiFrame,
+    /// The cells as last handed to the terminal, for colour hysteresis.
+    shown: AsciiFrame,
 }
 
 impl CoverRenderer {
@@ -564,6 +566,7 @@ impl CoverRenderer {
             transition_t: 1.0,
             transition_seed: 1,
             frame: AsciiFrame::default(),
+            shown: AsciiFrame::default(),
         }
     }
 
@@ -643,6 +646,34 @@ impl CoverRenderer {
         if let Some(bands) = orbit_bands.filter(|_| mode == CoverMode::Disc) {
             self.overlay_orbit_rays(width, height, cx, cy, scale, aspect, bands);
         }
+        self.hold_small_colour_changes();
+    }
+
+    /// Lighting shifts every cell's colour a little on every frame. A terminal
+    /// redraw costs ~20 bytes per cell, so a cell keeps the colour already on
+    /// screen until its glyph changes or the colour moves visibly.
+    fn hold_small_colour_changes(&mut self) {
+        let close = |a: Rgb, b: Rgb| {
+            a.r.abs_diff(b.r) <= COLOUR_HOLD
+                && a.g.abs_diff(b.g) <= COLOUR_HOLD
+                && a.b.abs_diff(b.b) <= COLOUR_HOLD
+        };
+        if self.shown.width == self.frame.width && self.shown.height == self.frame.height {
+            for (cell, shown) in self.frame.cells.iter_mut().zip(&self.shown.cells) {
+                if cell.ch != shown.ch {
+                    continue;
+                }
+                if close(cell.fg, shown.fg) {
+                    cell.fg = shown.fg;
+                }
+                if let (Some(bg), Some(old)) = (cell.bg, shown.bg)
+                    && close(bg, old)
+                {
+                    cell.bg = Some(old);
+                }
+            }
+        }
+        self.shown.clone_from(&self.frame);
     }
 
     /// 6-region shape-matching pure ASCII renderer (no background fill, crisp contours & details).
@@ -1219,6 +1250,9 @@ fn pow_054(x: f32) -> f32 {
 fn pow_155(x: f32) -> f32 {
     curve_lookup(&POW_155, x)
 }
+
+/// Largest per-channel colour change (of 255) a cover cell may skip.
+const COLOUR_HOLD: u8 = 8;
 
 const SRGB_LUT_SIZE: usize = 1 << 14;
 

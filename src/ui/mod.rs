@@ -5,6 +5,7 @@ pub mod hitboxes;
 pub mod icons;
 pub mod input;
 pub mod keymap;
+pub mod lean_backend;
 pub mod list_pane;
 pub(crate) mod lyrics_attachment;
 pub mod player_pane;
