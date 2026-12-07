@@ -3,20 +3,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/noobsera13-hash/music-cli/releases/latest">
-    <img src="https://img.shields.io/github/v/release/noobsera13-hash/music-cli?style=for-the-badge&logo=github&color=3FE0A8&labelColor=0D1117" alt="Latest Release" />
+  <a href="https://github.com/tarilka0gg/music-cli/releases/latest">
+    <img src="https://img.shields.io/github/v/release/tarilka0gg/music-cli?style=for-the-badge&logo=github&color=3FE0A8&labelColor=0D1117" alt="Latest Release" />
   </a>
-  <a href="https://github.com/noobsera13-hash/music-cli/actions/workflows/build.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/noobsera13-hash/music-cli/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI&labelColor=0D1117" alt="CI Status" />
+  <a href="https://github.com/tarilka0gg/music-cli/actions/workflows/build.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/tarilka0gg/music-cli/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI&labelColor=0D1117" alt="CI Status" />
   </a>
-  <a href="https://github.com/noobsera13-hash/music-cli/releases">
-    <img src="https://img.shields.io/github/downloads/noobsera13-hash/music-cli/total?style=for-the-badge&logo=icloud&logoColor=5CE1E6&color=5CE1E6&labelColor=0D1117" alt="Downloads" />
+  <a href="https://github.com/tarilka0gg/music-cli/releases">
+    <img src="https://img.shields.io/github/downloads/tarilka0gg/music-cli/total?style=for-the-badge&logo=icloud&logoColor=5CE1E6&color=5CE1E6&labelColor=0D1117" alt="Downloads" />
   </a>
-  <a href="https://github.com/noobsera13-hash/music-cli/stargazers">
-    <img src="https://img.shields.io/github/stars/noobsera13-hash/music-cli?style=for-the-badge&logo=starship&logoColor=FFBD2E&color=FFBD2E&labelColor=0D1117" alt="Stars" />
+  <a href="https://github.com/tarilka0gg/music-cli/stargazers">
+    <img src="https://img.shields.io/github/stars/tarilka0gg/music-cli?style=for-the-badge&logo=starship&logoColor=FFBD2E&color=FFBD2E&labelColor=0D1117" alt="Stars" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/noobsera13-hash/music-cli?style=for-the-badge&color=7B8CFF&labelColor=0D1117" alt="License MIT" />
+    <img src="https://img.shields.io/github/license/tarilka0gg/music-cli?style=for-the-badge&color=7B8CFF&labelColor=0D1117" alt="License MIT" />
   </a>
 </p>
 
@@ -107,10 +107,10 @@
 | **Termux (Android CLI)** | [Build in Termux](docs/TERMUX.md) (`scripts/build-termux.sh`) |
 
 > [!NOTE]
-> This version of the terminal app has only two sources: the local library and SoundCloud. The [upstream releases](https://github.com/noobsera13-hash/music-cli/releases/latest) and their `install.sh` / `install.ps1` installers ship the original version, which still includes YouTube Music, Yandex Music and internet radio. They are not the same program as this one, so build from source to get the current version.
+> Based on [noobsera13-hash/music-cli](https://github.com/noobsera13-hash/music-cli). This version of the terminal app has only two sources: the local library and SoundCloud. The [upstream releases](https://github.com/noobsera13-hash/music-cli/releases/latest) and their `install.sh` / `install.ps1` installers ship the original version, which still includes YouTube Music, Yandex Music and internet radio. They are not the same program as this one, so build from source to get the current version.
 
 <p align="center">
-  <a href="https://github.com/noobsera13-hash/music-cli/releases/latest">
+  <a href="https://github.com/tarilka0gg/music-cli/releases/latest">
     <img src="https://img.shields.io/badge/Upstream_releases-GitHub_Releases-3FE0A8?style=for-the-badge&logo=github&logoColor=0D1117&labelColor=102924" alt="Upstream releases" />
   </a>
   <a href="docs/SECURITY.md">
