@@ -115,6 +115,8 @@ pub fn save_track(
         album_artist: Some("SoundCloud".into()),
     };
     if let Some(existing) = find_existing(&[dir.to_path_buf()], &marker, 0) {
+        // Saves from older builds may still be fragmented.
+        ensure_unfragmented(&existing);
         if track.is_some() {
             let _ = write_tags(&existing, &tags, None);
         }
@@ -144,11 +146,11 @@ pub fn save_track(
         return Err(err);
     }
 
-    let cover = cover_bytes(api, item.artwork_url.as_deref()).and_then(front_cover);
-    if write_tags(&tmp, &tags, cover.clone()).is_err() && ext == "m4a" && remux_m4a(&tmp) {
-        // HLS AAC arrives as fragmented MP4; a plain remux makes it taggable.
-        let _ = write_tags(&tmp, &tags, cover);
+    if ext == "m4a" {
+        ensure_unfragmented(&tmp);
     }
+    let cover = cover_bytes(api, item.artwork_url.as_deref()).and_then(front_cover);
+    let _ = write_tags(&tmp, &tags, cover);
 
     let final_path = dir.join(&name);
     fs::rename(&tmp, &final_path).map_err(|_| {
@@ -168,24 +170,60 @@ fn cover_bytes(api: &ScApi, url: Option<&str>) -> Option<Vec<u8>> {
     })
 }
 
-/// Rewrites a fragmented MP4 as a regular one with ffmpeg, if it is installed.
-fn remux_m4a(path: &Path) -> bool {
-    let out = path.with_extension("remux.m4a");
+/// SoundCloud's HLS AAC arrives as fragmented MP4 (a `moov` for the first
+/// ~10 s plus `moof` fragments). Decoders and taggers that only read `moov`
+/// then report a 10-second track, so such files are repacked.
+pub(crate) fn is_fragmented_mp4(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 8];
+    while file.read_exact(&mut head).is_ok() {
+        if &head[4..] == b"moof" {
+            return true;
+        }
+        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as u64;
+        let skip = match size {
+            1 => {
+                let mut large = [0u8; 8];
+                if file.read_exact(&mut large).is_err() {
+                    return false;
+                }
+                u64::from_be_bytes(large).saturating_sub(16)
+            }
+            0..8 => return false,
+            _ => size - 8,
+        };
+        if file.seek(SeekFrom::Current(skip as i64)).is_err() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Repacks a fragmented MP4 into a regular one with ffmpeg (stream copy, so
+/// audio, tags and cover are kept). Does nothing if the file is already
+/// regular or ffmpeg is missing.
+pub(crate) fn ensure_unfragmented(path: &Path) {
+    if !is_fragmented_mp4(path) {
+        return;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let out = path.with_file_name(format!(".repack-{name}"));
     let ok = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
         .arg(path)
-        .args(["-map", "0:a", "-c", "copy"])
+        .args(["-map", "0", "-map_metadata", "0", "-c", "copy", "-movflags", "+faststart"])
         .arg(&out)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success());
-    if ok && fs::rename(&out, path).is_ok() {
-        return true;
+    if !(ok && !is_fragmented_mp4(&out) && fs::rename(&out, path).is_ok()) {
+        let _ = fs::remove_file(&out);
     }
-    let _ = fs::remove_file(&out);
-    false
 }
 
 /// Writes `cover.jpg` (or the image's own format) into a playlist folder once.
@@ -253,13 +291,15 @@ mod tests {
     }
 
     #[test]
-    fn fragmented_m4a_from_hls_gets_tags() {
+    fn fragmented_m4a_is_repacked_with_full_duration_and_tags() {
         let dir = std::env::temp_dir().join(format!("mc-frag-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("frag.m4a");
+        // 12 s of audio in ~2 s fragments, like SoundCloud HLS.
         let made = Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "aac"])
-            .args(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4"])
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=12", "-c:a", "aac"])
+            .args(["-movflags", "frag_keyframe+default_base_moof", "-frag_duration", "2000000"])
+            .args(["-f", "mp4"])
             .arg(&path)
             .status()
             .is_ok_and(|status| status.success());
@@ -267,6 +307,9 @@ mod tests {
             eprintln!("ffmpeg missing, skipping");
             return;
         }
+        assert!(is_fragmented_mp4(&path));
+        ensure_unfragmented(&path);
+        assert!(!is_fragmented_mp4(&path));
         let tags = Tags {
             title: "T".into(),
             artist: "A".into(),
@@ -275,14 +318,14 @@ mod tests {
             track: Some(3),
             album_artist: Some("SoundCloud".into()),
         };
-        if write_tags(&path, &tags, None).is_err() {
-            assert!(remux_m4a(&path));
-            write_tags(&path, &tags, None).unwrap();
-        }
+        write_tags(&path, &tags, None).unwrap();
         let meta = crate::core::library::inspect_file(&path, &Default::default()).unwrap();
         assert_eq!((meta.title.as_str(), meta.album.as_str()), ("T", "Likes"));
         assert_eq!(meta.track_number, Some(3));
         assert_eq!(meta.album_artist.as_deref(), Some("SoundCloud"));
+        let duration = meta.duration_ms.unwrap();
+        assert!((11_500..=12_500).contains(&duration), "{duration}");
+        assert_eq!(dir.read_dir().unwrap().count(), 1, "no repack temp left");
         fs::remove_dir_all(&dir).unwrap();
     }
 

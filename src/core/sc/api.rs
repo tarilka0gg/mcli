@@ -547,6 +547,7 @@ impl ScApi {
             self.cache_dir
                 .join(format!("sc-{}.{}", sanitize_id(&item.id), candidate.ext));
         if final_path.is_file() && fs::metadata(&final_path).is_ok_and(|meta| meta.len() > 1024) {
+            super::save::ensure_unfragmented(&final_path);
             return Ok(final_path);
         }
 
@@ -577,6 +578,8 @@ impl ScApi {
             let _ = fs::remove_file(&tmp_path);
             return Err("Could not save the SoundCloud cache".into());
         }
+        // Assembled HLS AAC is fragmented MP4; repack so the full length is known.
+        super::save::ensure_unfragmented(&final_path);
         prune_cache_dir(&self.cache_dir, MAX_CACHE_BYTES);
         Ok(final_path)
     }
