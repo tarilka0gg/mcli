@@ -258,7 +258,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from("  esc               back to the list"),
         Line::from("  click 'view'      change player view"),
         Line::from("  v / g / e         cover · ASCII/Pixel/HD · visualizer"),
-        Line::from("  h / р             hands in Zen, cover centered"),
+        Line::from("  h                 hands in Zen, cover centered"),
         Line::from("  d                 on SoundCloud: download likes and playlists"),
         #[cfg(windows)]
         Line::from("  o                 settings (DAC select / WASAPI Shared & Exclusive)"),

@@ -367,7 +367,7 @@ pub(crate) fn title_and_artist(title: &str, artist: &str, width: usize) -> (Stri
     let title_w = width - artist_w - 2;
     (
         pad(truncate_width(title, title_w), title_w + 2),
-        pad(truncate_width(artist, artist_w), artist_w),
+        pad(truncate_width(artist, artist_w - 1), artist_w),
     )
 }
 

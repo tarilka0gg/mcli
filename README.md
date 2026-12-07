@@ -6,6 +6,12 @@ mcli plays your local library, streams SoundCloud, and keeps a copy of everythin
 
 The command is `music`.
 
+![Library with the cover of the playing track](assets/screenshot-library.png)
+
+![Cover and synced lyrics](assets/screenshot-karaoke.png)
+
+<sub>Screenshots use a generated demo library.</sub>
+
 ## What it does
 
 - **Local library.** Opens `~/Music` by default (or any folder you give it), indexes it at once and remembers where you were. Rows show the title first and the artist on the right.
