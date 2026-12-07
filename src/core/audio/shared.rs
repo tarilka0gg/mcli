@@ -204,7 +204,9 @@ impl SharedOutput {
             .map_err(|e| format!("Could not get audio config: {e}"))?;
 
         let sample_format = default_cfg.sample_format();
-        let config: StreamConfig = default_cfg.into();
+        let buffer_size = output_buffer_size(default_cfg.buffer_size());
+        let mut config: StreamConfig = default_cfg.into();
+        config.buffer_size = buffer_size;
         let channels = config.channels.min(2);
         let sample_rate = config.sample_rate;
 
@@ -524,6 +526,36 @@ impl CallbackState {
             }
         }
     }
+}
+
+
+/// Frames per device period on Linux. The ALSA default through PipeWire keeps
+/// only ~20 ms queued, which goes silent for most of every cycle when the
+/// graph runs a large quantum (power-saving setups force 8192 = 170 ms).
+/// Two periods of 4096 cover one 8192 cycle. `MUSIC_AUDIO_PERIOD` overrides.
+#[cfg(target_os = "linux")]
+const LINUX_PERIOD_FRAMES: u32 = 4096;
+
+#[cfg(target_os = "linux")]
+fn output_buffer_size(supported: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    let wanted = std::env::var("MUSIC_AUDIO_PERIOD")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(LINUX_PERIOD_FRAMES);
+    if wanted == 0 {
+        return cpal::BufferSize::Default;
+    }
+    match supported {
+        cpal::SupportedBufferSize::Range { min, max } => {
+            cpal::BufferSize::Fixed(wanted.clamp(*min, *max))
+        }
+        cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Fixed(wanted),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn output_buffer_size(_supported: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    cpal::BufferSize::Default
 }
 
 #[cfg(test)]
