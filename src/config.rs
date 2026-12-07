@@ -349,6 +349,8 @@ pub enum LibraryOrigin {
     Cli,
     Cwd,
     Saved,
+    /// The system Music folder, used when nothing else is known.
+    DefaultMusic,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -362,13 +364,55 @@ pub enum StartupLibrary {
 }
 
 pub fn resolve_startup_library(cli_paths: &[PathBuf], cfg: &AppConfig) -> StartupLibrary {
-    resolve_startup_library_at(cli_paths, cfg, std::env::current_dir().ok().as_deref())
+    resolve_startup_library_at(
+        cli_paths,
+        cfg,
+        std::env::current_dir().ok().as_deref(),
+        default_music_dir().as_deref(),
+    )
+}
+
+/// The user's Music folder: XDG_MUSIC_DIR from user-dirs.dirs, else ~/Music
+/// (%USERPROFILE%\Music on Windows). Only returned if it exists.
+pub fn default_music_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidate = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Music"));
+    #[cfg(not(windows))]
+    let candidate = {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        fs::read_to_string(config.join("user-dirs.dirs"))
+            .ok()
+            .and_then(|text| xdg_music_dir(&text, &home))
+            .or_else(|| Some(home.join("Music")))
+    };
+    candidate.filter(|path| path.is_dir())
+}
+
+/// Parses `XDG_MUSIC_DIR="$HOME/Music"` from a user-dirs.dirs file.
+#[cfg(not(windows))]
+fn xdg_music_dir(text: &str, home: &Path) -> Option<PathBuf> {
+    let value = text
+        .lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("XDG_MUSIC_DIR="))?
+        .trim_matches('"');
+    let path = match value.strip_prefix("$HOME") {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None => PathBuf::from(value),
+    };
+    // A value equal to $HOME means "disabled" in xdg-user-dirs.
+    (path.is_absolute() && path != home).then_some(path)
 }
 
 fn resolve_startup_library_at(
     cli_paths: &[PathBuf],
     cfg: &AppConfig,
     cwd: Option<&Path>,
+    default_music: Option<&Path>,
 ) -> StartupLibrary {
     if !cli_paths.is_empty() {
         if let [path] = cli_paths
@@ -420,6 +464,14 @@ fn resolve_startup_library_at(
             origin: LibraryOrigin::Cwd,
         };
     }
+    if let Some(music) = default_music
+        && let Ok(roots) = normalize_roots(&[music])
+    {
+        return StartupLibrary::Ready {
+            roots,
+            origin: LibraryOrigin::DefaultMusic,
+        };
+    }
     StartupLibrary::NeedsPicker(None)
 }
 
@@ -452,7 +504,13 @@ fn identify_path(path: &Path) -> io::Result<(PathBuf, PathBuf)> {
 
 pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
+    // The Music folder comes first so it is the default choice.
+    if let Some(music) = default_music_dir() {
+        out.push((format!("Music ({})", music.display()), music));
+    }
+    if let Ok(cwd) = std::env::current_dir()
+        && !out.iter().any(|(_, p)| p == &cwd)
+    {
         out.push((format!("current folder ({})", cwd.display()), cwd));
     }
     #[cfg(windows)]
@@ -591,7 +649,7 @@ mod tests {
             ..AppConfig::default()
         };
         assert_eq!(
-            resolve_startup_library_at(&args, &cfg, Some(&dir.0)),
+            resolve_startup_library_at(&args, &cfg, Some(&dir.0), None),
             StartupLibrary::Ready {
                 roots: vec![expected_path(&root)],
                 origin: LibraryOrigin::Cli,
@@ -614,12 +672,12 @@ mod tests {
             ..AppConfig::default()
         };
         assert_eq!(
-            resolve_startup_library_at(std::slice::from_ref(&file), &cfg, Some(&dir.0)),
+            resolve_startup_library_at(std::slice::from_ref(&file), &cfg, Some(&dir.0), None),
             StartupLibrary::SingleFile(expected_path(&file))
         );
         assert_eq!(cfg.library_roots, vec![dir.0.clone()]);
         assert!(matches!(
-            resolve_startup_library_at(&[file, dir.0.clone()], &cfg, None),
+            resolve_startup_library_at(&[file, dir.0.clone()], &cfg, None, None),
             StartupLibrary::NeedsPicker(Some(_))
         ));
     }
@@ -634,6 +692,7 @@ mod tests {
                 std::slice::from_ref(&path),
                 &AppConfig::default(),
                 Some(&dir.0),
+                None,
             ) else {
                 panic!("expected picker for {}", path.display());
             };
@@ -650,7 +709,7 @@ mod tests {
         fs::write(deep.join("track.ogg"), b"").unwrap();
         let mut cfg = AppConfig::default();
         assert_eq!(
-            resolve_startup_library_at(&[], &cfg, Some(&cwd)),
+            resolve_startup_library_at(&[], &cfg, Some(&cwd), None),
             StartupLibrary::Ready {
                 roots: vec![expected_path(&cwd)],
                 origin: LibraryOrigin::Cwd,
@@ -658,12 +717,39 @@ mod tests {
         );
         cfg.library_roots = vec![dir.0.clone()];
         assert_eq!(
-            resolve_startup_library_at(&[], &cfg, Some(&cwd)),
+            resolve_startup_library_at(&[], &cfg, Some(&cwd), None),
             StartupLibrary::Ready {
                 roots: vec![expected_path(&dir.0)],
                 origin: LibraryOrigin::Saved,
             }
         );
+    }
+
+    #[test]
+    fn music_folder_is_the_default_when_nothing_else_is_known() {
+        let dir = TestDir::new();
+        let music = dir.0.join("Music");
+        let cwd = dir.0.join("empty");
+        fs::create_dir_all(&music).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        let cfg = AppConfig::default();
+        assert_eq!(
+            resolve_startup_library_at(&[], &cfg, Some(&cwd), Some(&music)),
+            StartupLibrary::Ready {
+                roots: vec![expected_path(&music)],
+                origin: LibraryOrigin::DefaultMusic,
+            }
+        );
+        assert!(matches!(
+            resolve_startup_library_at(&[], &cfg, Some(&cwd), None),
+            StartupLibrary::NeedsPicker(None)
+        ));
+        let home = Path::new("/home/someone");
+        assert_eq!(
+            xdg_music_dir("# comment\nXDG_MUSIC_DIR=\"$HOME/Audio\"\n", home),
+            Some(PathBuf::from("/home/someone/Audio"))
+        );
+        assert_eq!(xdg_music_dir("XDG_MUSIC_DIR=\"$HOME/\"", home), None);
     }
 
     #[test]
@@ -677,7 +763,7 @@ mod tests {
         };
         for cwd in [cwd, dir.0.join("missing")] {
             assert_eq!(
-                resolve_startup_library_at(&[], &cfg, Some(&cwd)),
+                resolve_startup_library_at(&[], &cfg, Some(&cwd), None),
                 StartupLibrary::Ready {
                     roots: vec![expected_path(&dir.0)],
                     origin: LibraryOrigin::Saved,
@@ -695,7 +781,7 @@ mod tests {
             ..AppConfig::default()
         };
         assert!(matches!(
-            resolve_startup_library_at(&[], &cfg, Some(&dir.0)),
+            resolve_startup_library_at(&[], &cfg, Some(&dir.0), None),
             StartupLibrary::NeedsPicker(Some(_))
         ));
         assert_eq!(cfg.library_roots, roots);

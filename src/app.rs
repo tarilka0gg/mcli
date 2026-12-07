@@ -783,6 +783,11 @@ impl App {
             .first()
             .filter(|root| root.is_dir())
             .map(|p| p.display().to_string())
+            .or_else(|| {
+                self.folder_presets
+                    .first()
+                    .map(|(_, path)| path.display().to_string())
+            })
             .unwrap_or_default();
         self.folder_input.set(&initial_path);
         self.folder_preset_idx = 0;

@@ -181,12 +181,12 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
             } else {
                 "  "
             };
-            let label = format!("{} — {}", track.artist, track.title);
             let avail_w = area
                 .width
                 .saturating_sub(cells(&dur).saturating_add(4))
                 .max(8);
-            let text = fit_cells(&label, avail_w).to_owned();
+            let (title, artist) =
+                super::list_pane::title_and_artist(&track.title, &track.artist, avail_w.into());
             let style = if is_playing {
                 Style::default()
                     .fg(Color::Cyan)
@@ -200,7 +200,8 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
             };
             ListItem::new(Line::from(vec![
                 Span::styled(prefix, style),
-                Span::styled(text, style),
+                Span::styled(title, style),
+                Span::styled(artist, Style::default().fg(Color::Rgb(125, 133, 150))),
                 Span::styled(
                     format!(" {dur}"),
                     Style::default().fg(Color::Rgb(120, 130, 148)),

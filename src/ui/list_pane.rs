@@ -266,13 +266,11 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 let right = format!("  {badge}  {dur}");
                 let right_w = usize::from(cells(&right));
                 let left_budget = total_w.saturating_sub(right_w + 2);
-                let label = if row.label.is_empty() {
-                    format!("{} — {}", t.artist, t.title)
+                let (title, artist) = if row.label.is_empty() {
+                    title_and_artist(&t.title, &t.artist, left_budget)
                 } else {
-                    row.label.clone()
+                    title_and_artist(&row.label, "", left_budget)
                 };
-                let truncated = truncate_width(&label, left_budget);
-                let pad = left_budget.saturating_sub(usize::from(cells(&truncated)));
 
                 let row_style = if is_selected {
                     Style::default()
@@ -291,6 +289,14 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                     Style::default().fg(Color::Rgb(190, 198, 212))
                 };
 
+                let artist_style = if is_selected {
+                    Style::default()
+                        .bg(Color::Rgb(28, 34, 46))
+                        .fg(Color::Rgb(150, 160, 180))
+                } else {
+                    Style::default().fg(Color::Rgb(125, 133, 150))
+                };
+
                 let badge_style = if is_selected {
                     Style::default()
                         .bg(Color::Rgb(28, 34, 46))
@@ -301,8 +307,8 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
 
                 ListItem::new(Line::from(vec![
                     Span::styled(prefix, row_style),
-                    Span::styled(truncated, row_style),
-                    Span::styled(" ".repeat(pad), row_style),
+                    Span::styled(title, row_style),
+                    Span::styled(artist, artist_style),
                     Span::styled(right, badge_style),
                 ]))
             } else {
@@ -339,6 +345,30 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
     app.hitboxes.add(hit_area, HitAction::TrackList);
     let mut state = ListState::default();
     frame.render_stateful_widget(List::new(items), area, &mut state);
+}
+
+/// Lays out a track row as a title column followed by an artist column on
+/// the right; both are padded so the columns line up. Narrow rows show only
+/// the title.
+pub(crate) fn title_and_artist(title: &str, artist: &str, width: usize) -> (String, String) {
+    let pad = |text: String, to: usize| {
+        let used = usize::from(cells(&text));
+        text + &" ".repeat(to.saturating_sub(used))
+    };
+    let artist = artist.trim();
+    let artist_w = if width >= 40 && !artist.is_empty() {
+        (width / 3).clamp(10, 28)
+    } else {
+        0
+    };
+    if artist_w == 0 {
+        return (pad(truncate_width(title, width), width), String::new());
+    }
+    let title_w = width - artist_w - 2;
+    (
+        pad(truncate_width(title, title_w), title_w + 2),
+        pad(truncate_width(artist, artist_w), artist_w),
+    )
 }
 
 fn truncate_width(s: &str, max_w: usize) -> String {
