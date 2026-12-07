@@ -1,4 +1,5 @@
 pub mod art;
+pub mod autosave;
 pub mod audio;
 pub mod diagnostics;
 pub mod discord_rpc;

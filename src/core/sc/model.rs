@@ -143,4 +143,6 @@ pub struct ScPlaylist {
     pub title: String,
     pub author: String,
     pub track_count: u32,
+    #[serde(default)]
+    pub artwork_url: Option<String>,
 }

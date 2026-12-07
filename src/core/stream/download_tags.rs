@@ -32,11 +32,11 @@ pub(super) struct DownloadInfo {
 }
 
 #[derive(Default)]
-pub(super) struct Tags {
-    title: String,
-    artist: String,
-    album: String,
-    year: Option<u32>,
+pub(crate) struct Tags {
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) album: String,
+    pub(crate) year: Option<u32>,
 }
 
 fn first_text(candidates: &[Option<&str>]) -> String {
@@ -107,7 +107,7 @@ impl DownloadInfo {
     }
 }
 
-fn front_cover(bytes: Vec<u8>) -> Option<Picture> {
+pub(crate) fn front_cover(bytes: Vec<u8>) -> Option<Picture> {
     let image = thumbnails::decode_image(&bytes)?;
     let bytes = match image::guess_format(&bytes).ok()? {
         ImageFormat::Jpeg | ImageFormat::Png => bytes,
@@ -125,7 +125,7 @@ fn front_cover(bytes: Vec<u8>) -> Option<Picture> {
     Some(picture)
 }
 
-fn write_tags(
+pub(crate) fn write_tags(
     path: &Path,
     tags: &Tags,
     cover: Option<Picture>,

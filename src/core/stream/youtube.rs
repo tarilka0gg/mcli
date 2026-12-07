@@ -437,7 +437,7 @@ fn yt_resolve(
     })
 }
 
-fn yt_download(
+pub(crate) fn yt_download(
     item: &YtTrackItem,
     dest_dir: &Path,
     session: &Session,

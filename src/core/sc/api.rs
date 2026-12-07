@@ -273,6 +273,68 @@ impl ScApi {
             .collect())
     }
 
+    /// Every liked track, following `next_href` pages (newest first).
+    pub fn likes_all(&mut self) -> Result<Vec<ScTrackItem>, String> {
+        if self.token.is_none() {
+            return Err("Для лайков SoundCloud войди в аккаунт (нажми L)".into());
+        }
+        let user_id = self.ensure_user_id()?;
+        let limit = "200".to_string();
+        let mut value = self.get_json(
+            &format!("/users/{user_id}/likes"),
+            &[("limit", &limit), ("linked_partitioning", "1")],
+            true,
+        )?;
+        let mut out = Vec::new();
+        for _ in 0..100 {
+            out.extend(
+                collection(&value)
+                    .iter()
+                    .filter_map(|entry| entry.get("track").and_then(parse_track)),
+            );
+            let Some(next) = value
+                .get("next_href")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                break;
+            };
+            value = self.get_json(&next, &[], true)?;
+        }
+        Ok(out)
+    }
+
+    /// Fetches a small public resource such as artwork.
+    pub fn fetch_bytes(&self, url: &str, limit: u64) -> Option<Vec<u8>> {
+        match self.get_bytes(url, false, limit) {
+            Ok((status, bytes)) if (200..300).contains(&status) && !bytes.is_empty() => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// Streams a resolved audio URL into `path`.
+    pub fn download_to_file(&self, url: &str, path: &Path) -> Result<(), String> {
+        let mut response = self
+            .agent
+            .get(url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(|_| "SoundCloud недоступен. Проверь интернет или VPN".to_string())?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(sc_http_error(status));
+        }
+        let mut file = fs::File::create(path).map_err(|_| "Не удалось создать файл")?;
+        std::io::copy(
+            &mut response.body_mut().as_reader().take(1024 * 1024 * 1024),
+            &mut file,
+        )
+        .map_err(|_| "Ошибка скачивания SoundCloud")?;
+        Ok(())
+    }
+
     pub fn user_playlists(&mut self) -> Result<Vec<ScPlaylist>, String> {
         if self.token.is_none() {
             return Err(
@@ -746,11 +808,16 @@ pub(crate) fn parse_playlist(value: &Value) -> Option<ScPlaylist> {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or_default();
+    let artwork_url = value
+        .get("artwork_url")
+        .and_then(Value::as_str)
+        .map(|url| url.replace("-large.", "-t500x500."));
     Some(ScPlaylist {
         id,
         title,
         author,
         track_count,
+        artwork_url,
     })
 }
 

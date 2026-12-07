@@ -390,6 +390,9 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         {
             app.ytm_start_mix()
         }
+        KeyCode::Char('d') | KeyCode::Char('D') if app.active_tab == SourceTab::SoundCloud => {
+            app.sync_soundcloud()
+        }
         KeyCode::Char('d') | KeyCode::Char('D') => app.download_selected_yt(),
         KeyCode::Char('i') | KeyCode::Char('I') => {
             if app.active_tab == SourceTab::YouTube && !app.ytm.capabilities.helper {

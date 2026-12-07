@@ -112,6 +112,7 @@ pub struct App {
     pub ytm: YtmState,
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
+    savers: crate::core::autosave::Savers,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
     catalog_tx: Sender<CatalogRequest>,
     catalog_rx: Receiver<CatalogResponse>,
@@ -250,6 +251,7 @@ impl App {
             sc: ScState::default(),
             sc_req_tx,
             sc_res_rx,
+            savers: crate::core::autosave::spawn_savers(crate::config::app_data_dir()),
             config,
             config_save_error: None,
             audio,
@@ -329,6 +331,11 @@ impl App {
         app.catalog_tx = crossbeam_channel::bounded(1).0;
         app.resolve_tx = crossbeam_channel::bounded(1).0;
         app.prefetch_tx = crossbeam_channel::bounded(1).0;
+        app.savers = crate::core::autosave::Savers {
+            played: crossbeam_channel::bounded(1).0,
+            sync: crossbeam_channel::bounded(1).0,
+            events: crossbeam_channel::bounded(1).1,
+        };
         (app, commands, events)
     }
 
@@ -457,6 +464,14 @@ impl App {
                     self.ytm.helper_installing = false;
                     self.ytm.helper_error = Some(redact(&message));
                     self.set_status(message);
+                }
+            }
+        }
+        while let Ok(event) = self.savers.events.try_recv() {
+            match event {
+                crate::core::autosave::SaveEvent::Status(text) => self.set_status(text),
+                crate::core::autosave::SaveEvent::Saved(path) => {
+                    refresh_library |= self.index_download(&path);
                 }
             }
         }
@@ -981,13 +996,7 @@ impl App {
         let Some(YtmItem::Track { item, .. }) = self.ytm.selected().cloned() else {
             return;
         };
-        let dest_dir = self
-            .roots
-            .iter()
-            .find(|root| !root.is_file())
-            .or(self.local.download_dir.as_ref())
-            .cloned()
-            .unwrap_or_else(|| crate::config::app_data_dir().join("downloads"));
+        let dest_dir = self.save_root();
         let job = self.alloc_req();
         let cancel = CancelOnDrop::default();
         if self
@@ -1006,6 +1015,29 @@ impl App {
             self.ytm.download = Some((job, cancel));
         } else {
             self.set_status("Скачивание занято. Повтори попытку");
+        }
+    }
+
+    /// The opened music folder: downloads and saved tracks go here.
+    pub fn save_root(&self) -> PathBuf {
+        self.roots
+            .iter()
+            .find(|root| !root.is_file())
+            .or(self.local.download_dir.as_ref())
+            .cloned()
+            .unwrap_or_else(|| crate::config::app_data_dir().join("downloads"))
+    }
+
+    /// Mirrors SoundCloud likes and playlists into `SoundCloud/` in the music folder.
+    pub fn sync_soundcloud(&mut self) {
+        let root = self.save_root();
+        if self
+            .savers
+            .sync
+            .send(crate::core::autosave::SaveJob::SyncSc { root })
+            .is_ok()
+        {
+            self.set_status("SoundCloud: синхронизация лайков и коллекций…");
         }
     }
 
