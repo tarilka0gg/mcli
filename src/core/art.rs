@@ -369,12 +369,13 @@ impl CoverTexture {
             1.0
         };
         let scale = w.min(h) * 0.95 / projection;
+        let spin = Spin::new(angle);
         image::RgbaImage::from_fn(width, height, |x, y| {
             let (color, coverage) = sample_mode(
                 self,
                 (x as f32 + 0.5 - w) / scale,
                 (h - y as f32 - 0.5) / scale,
-                angle,
+                spin,
                 mode,
             );
             let alpha = (coverage * 255.0).round() as u8;
@@ -669,6 +670,7 @@ impl CoverRenderer {
             (0.25, -0.33),
         ];
 
+        let spin = Spin::new(self.angle);
         for row in 0..height {
             for col in 0..width {
                 let bx = (col as f32 + 0.5 - cx) * step_x;
@@ -683,7 +685,7 @@ impl CoverRenderer {
                 for (k, &(ox, oy)) in SUB_OFFSETS.iter().enumerate() {
                     let sx = bx + ox * step_x;
                     let sy = by + oy * step_y;
-                    let (c, cov) = sample_mode(&self.texture, sx, sy, self.angle, mode);
+                    let (c, cov) = sample_mode(&self.texture, sx, sy, spin, mode);
                     cov_sum += cov;
                     if cov > 0.01 {
                         // Perceptual brightness curve so dark hair/eyes & bright highlights both stay distinct
@@ -866,14 +868,15 @@ impl CoverRenderer {
     ) {
         let step_x = aspect / scale;
         let step_y = 1.0 / scale;
+        let spin = Spin::new(self.angle);
         for row in 0..height {
             for col in 0..width {
                 let x = (col as f32 + 0.5 - cx) * step_x;
                 let y_top = (cy - (row as f32 + 0.25)) * step_y;
                 let y_bot = (cy - (row as f32 + 0.75)) * step_y;
 
-                let (c_top, cov_top) = sample_mode(&self.texture, x, y_top, self.angle, mode);
-                let (c_bot, cov_bot) = sample_mode(&self.texture, x, y_bot, self.angle, mode);
+                let (c_top, cov_top) = sample_mode(&self.texture, x, y_top, spin, mode);
+                let (c_bot, cov_bot) = sample_mode(&self.texture, x, y_bot, spin, mode);
 
                 let idx = row * width + col;
                 if cov_top <= 0.04 && cov_bot <= 0.04 {
@@ -895,36 +898,83 @@ impl CoverRenderer {
     }
 }
 
-#[inline]
-fn match_shape_glyph(v: &[f32; 6]) -> char {
-    let mut best_ch = '.';
-    let mut best_dist = f32::INFINITY;
-    for g in SHAPE_GLYPHS {
-        let d0 = v[0] - g.w[0];
-        let d1 = v[1] - g.w[1];
-        let d2 = v[2] - g.w[2];
-        let d3 = v[3] - g.w[3];
-        let d4 = v[4] - g.w[4];
-        let d5 = v[5] - g.w[5];
-        let dist = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
-        if dist < best_dist {
-            best_dist = dist;
-            best_ch = g.ch;
-        }
-    }
-    best_ch
+/// Glyph shapes laid out per dimension so the nearest-glyph search vectorizes.
+struct GlyphTable {
+    weights: [[f32; GLYPH_COUNT]; 6],
+    /// |w|^2 per glyph
+    norms: [f32; GLYPH_COUNT],
+    chars: [char; GLYPH_COUNT],
 }
 
+const GLYPH_COUNT: usize = SHAPE_GLYPHS.len();
+
+static GLYPH_TABLE: std::sync::LazyLock<GlyphTable> = std::sync::LazyLock::new(|| {
+    let mut table = GlyphTable {
+        weights: [[0.0; GLYPH_COUNT]; 6],
+        norms: [0.0; GLYPH_COUNT],
+        chars: ['.'; GLYPH_COUNT],
+    };
+    for (index, glyph) in SHAPE_GLYPHS.iter().enumerate() {
+        for (dim, weight) in glyph.w.iter().enumerate() {
+            table.weights[dim][index] = *weight;
+            table.norms[index] += weight * weight;
+        }
+        table.chars[index] = glyph.ch;
+    }
+    table
+});
+
+/// Nearest glyph by squared distance. |v - w|^2 = |v|^2 - 2 v.w + |w|^2 and
+/// |v|^2 is the same for every glyph, so only |w|^2 - 2 v.w is compared.
 #[inline]
-fn sample_mode(tex: &CoverTexture, x: f32, y: f32, angle: f32, mode: CoverMode) -> ([f32; 3], f32) {
+fn match_shape_glyph(v: &[f32; 6]) -> char {
+    let table = &*GLYPH_TABLE;
+    let mut score = table.norms;
+    for (dim, weights) in table.weights.iter().enumerate() {
+        let factor = -2.0 * v[dim];
+        for (score, weight) in score.iter_mut().zip(weights) {
+            *score += factor * weight;
+        }
+    }
+    let mut best = 0;
+    for (index, value) in score.iter().enumerate().skip(1) {
+        if *value < score[best] {
+            best = index;
+        }
+    }
+    table.chars[best]
+}
+
+/// Rotation of the cover for one frame: computed once, not per sample.
+#[derive(Clone, Copy)]
+struct Spin {
+    /// cos(-angle)
+    c: f32,
+    /// sin(-angle)
+    s: f32,
+}
+
+impl Spin {
+    fn new(angle: f32) -> Self {
+        let (s, c) = (-angle).sin_cos();
+        Self { c, s }
+    }
+}
+
+// Direction of the disc's specular highlight (0.65 rad).
+const LIGHT_COS: f32 = 0.796_084;
+const LIGHT_SIN: f32 = 0.605_186_4;
+
+#[inline]
+fn sample_mode(tex: &CoverTexture, x: f32, y: f32, spin: Spin, mode: CoverMode) -> ([f32; 3], f32) {
     match mode {
-        CoverMode::Disc => sample_disc(tex, x, y, angle),
-        CoverMode::Spin3D => sample_spin_3d(tex, x, y, angle),
+        CoverMode::Disc => sample_disc(tex, x, y, spin),
+        CoverMode::Spin3D => sample_spin_3d(tex, x, y, spin),
         CoverMode::StaticGlow => sample_static(tex, x, y),
     }
 }
 
-fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32) {
+fn sample_disc(tex: &CoverTexture, x: f32, y: f32, spin: Spin) -> ([f32; 3], f32) {
     let r2 = x * x + y * y;
     if r2 > 1.0 {
         return ([0.0; 3], 0.0);
@@ -941,8 +991,7 @@ fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32
         return ([0.25 * rim, 0.28 * rim, 0.33 * rim], rim);
     }
 
-    let ca = (-angle).cos();
-    let sa = (-angle).sin();
+    let (ca, sa) = (spin.c, spin.s);
     let rx = x * ca - y * sa;
     let ry = x * sa + y * ca;
     let u = rx * 0.5 + 0.5;
@@ -951,8 +1000,11 @@ fn sample_disc(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32
     let mut col = tex.sample_uv(u, v);
 
     let groove = 0.92 + 0.08 * (r * 38.0).sin();
-    let light_angle = y.atan2(x) - 0.65;
-    let spec = (light_angle.cos().abs()).powf(8.0) * 0.18 * (1.0 - (r - 0.55).abs());
+    // |cos(atan2(y, x) - 0.65)|^8 without trigonometry.
+    let t = ((x * LIGHT_COS + y * LIGHT_SIN) / r).abs();
+    let t2 = t * t;
+    let t4 = t2 * t2;
+    let spec = t4 * t4 * 0.18 * (1.0 - (r - 0.55).abs());
     for c in &mut col {
         *c = (*c * groove + spec).clamp(0.0, 1.0);
     }
@@ -969,7 +1021,7 @@ fn spin_projection_extent() -> f32 {
     radius * SPIN_CAMERA_Z / (SPIN_CAMERA_Z - radius)
 }
 
-fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], f32) {
+fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, spin: Spin) -> ([f32; 3], f32) {
     let cam_z = SPIN_CAMERA_Z;
     let half_xy = SPIN_HALF_FACE;
     let half_z = SPIN_HALF_DEPTH;
@@ -982,8 +1034,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
     let dy = dy * inv_len;
     dz *= inv_len;
 
-    let c = (-angle).cos();
-    let s = (-angle).sin();
+    let (c, s) = (spin.c, spin.s);
     let ox = cam_z * s;
     let oy = 0.0f32;
     let oz = cam_z * c;
@@ -1012,7 +1063,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
         let u = (hx / half_xy) * 0.5 + 0.5;
         let v = 0.5 - (hy / half_xy) * 0.5;
         let mut col = tex.sample_uv(u, v);
-        let light = 0.35 + 0.72 * angle.cos().abs();
+        let light = 0.35 + 0.72 * c.abs();
         for ch in &mut col {
             *ch = (*ch * light).min(1.0);
         }
@@ -1021,7 +1072,7 @@ fn sample_spin_3d(tex: &CoverTexture, x: f32, y: f32, angle: f32) -> ([f32; 3], 
         let u = 0.5 - (hx / half_xy) * 0.5;
         let v = 0.5 - (hy / half_xy) * 0.5;
         let mut col = tex.sample_uv(u, v);
-        let light = 0.28 + 0.58 * angle.cos().abs();
+        let light = 0.28 + 0.58 * c.abs();
         for ch in &mut col {
             *ch = (*ch * light * 0.85).min(1.0);
         }
@@ -1243,6 +1294,69 @@ fn cell_hash(x: u32, y: u32, seed: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn glyph_search_matches_brute_force_distance() {
+        let brute = |v: &[f32; 6]| {
+            let mut best = (f32::INFINITY, '.');
+            for g in SHAPE_GLYPHS {
+                let d: f32 = (0..6).map(|k| (v[k] - g.w[k]).powi(2)).sum();
+                if d < best.0 {
+                    best = (d, g.ch);
+                }
+            }
+            best
+        };
+        let dist = |v: &[f32; 6], ch: char| {
+            let g = SHAPE_GLYPHS.iter().find(|g| g.ch == ch).unwrap();
+            (0..6).map(|k| (v[k] - g.w[k]).powi(2)).sum::<f32>()
+        };
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..200_000 {
+            let mut v = [0.0f32; 6];
+            for x in &mut v {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *x = (seed >> 40) as f32 / (1u64 << 24) as f32;
+            }
+            let (best, expected) = brute(&v);
+            let got = match_shape_glyph(&v);
+            // Equal unless two glyphs are within float rounding of each other.
+            assert!(got == expected || (dist(&v, got) - best).abs() < 1e-5, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn disc_sampler_matches_the_trigonometric_formula() {
+        let tex = CoverTexture::procedural(7);
+        for angle in [0.0f32, 0.4, 1.3, 2.9, 5.1] {
+            for iy in -20..=20 {
+                for ix in -20..=20 {
+                    let (x, y) = (ix as f32 / 20.0, iy as f32 / 20.0);
+                    let (fast, cov) = sample_disc(&tex, x, y, Spin::new(angle));
+                    let r = (x * x + y * y).sqrt();
+                    if !(0.19..=0.96).contains(&r) {
+                        continue;
+                    }
+                    let (ca, sa) = ((-angle).cos(), (-angle).sin());
+                    let (rx, ry) = (x * ca - y * sa, x * sa + y * ca);
+                    let mut col = tex.sample_uv(rx * 0.5 + 0.5, 0.5 - ry * 0.5);
+                    let groove = 0.92 + 0.08 * (r * 38.0).sin();
+                    let spec = ((y.atan2(x) - 0.65).cos().abs()).powf(8.0)
+                        * 0.18
+                        * (1.0 - (r - 0.55).abs());
+                    for c in &mut col {
+                        *c = (*c * groove + spec).clamp(0.0, 1.0);
+                    }
+                    assert_eq!(cov, 1.0);
+                    for k in 0..3 {
+                        assert!((fast[k] - col[k]).abs() < 1e-4, "{x},{y},{angle}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn curve_tables_track_powf() {
         for step in 0..=10_000u32 {
