@@ -73,20 +73,20 @@ internal fun MusicCliApp(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TerminalTab("[1] ЛОКАЛЬНЫЕ", tab == UiTab.Local) { model.selectTab(UiTab.Local) }
+            TerminalTab("[1] LOCAL", tab == UiTab.Local) { model.selectTab(UiTab.Local) }
             TerminalTab("[2] YT MUSIC", tab == UiTab.YouTube) { model.selectTab(UiTab.YouTube) }
-            TerminalTab("[3] ПЛЕЕР", tab == UiTab.Player) { model.selectTab(UiTab.Player) }
+            TerminalTab("[3] PLAYER", tab == UiTab.Player) { model.selectTab(UiTab.Player) }
         }
 
         if (askNotifications) {
-            StatusPanel("Разреши уведомления плеера.", TerminalMuted) {
-                TerminalButton("Разрешить", grantNotifications)
-                TerminalButton("Позже", dismissNotifications, color = TerminalMuted)
+            StatusPanel("Allow player notifications.", TerminalMuted) {
+                TerminalButton("Allow", grantNotifications)
+                TerminalButton("Later", dismissNotifications, color = TerminalMuted)
             }
         }
         if (playback.connectionError != null) {
             StatusPanel(playback.connectionError, TerminalAmber) {
-                TerminalButton("Подключиться снова", model.player::connect)
+                TerminalButton("Reconnect", model.player::connect)
             }
         }
 

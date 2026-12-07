@@ -77,7 +77,7 @@ internal class PlayerController(context: Context, private val scope: CoroutineSc
                         mediaController.removeListener(listener)
                         pending = null
                         controller = null
-                        mutableState.value = PlaybackState(connectionError = "Связь с плеером потеряна.")
+                        mutableState.value = PlaybackState(connectionError = "Lost connection to the player.")
                     }
                 }
             })
@@ -95,7 +95,7 @@ internal class PlayerController(context: Context, private val scope: CoroutineSc
             } catch (_: Exception) {
                 if (pending === future) {
                     pending = null
-                    mutableState.value = PlaybackState(connectionError = "Не удалось подключиться к плееру.")
+                    mutableState.value = PlaybackState(connectionError = "Couldn't connect to the player.")
                 }
             }
         }
@@ -191,7 +191,7 @@ internal class PlayerController(context: Context, private val scope: CoroutineSc
     }
 
     private fun MediaItem.toPlayingTrack(): PlayingTrack = PlayingTrack(
-        title = mediaMetadata.title?.toString() ?: "Без названия",
+        title = mediaMetadata.title?.toString() ?: "Untitled",
         artist = mediaMetadata.artist?.toString().orEmpty(),
         album = mediaMetadata.albumTitle?.toString(),
         artwork = mediaMetadata.artworkUri,
@@ -205,12 +205,12 @@ internal class PlayerController(context: Context, private val scope: CoroutineSc
             .firstOrNull()?.message?.let { return it }
 
         return when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "Нет доступа к аудиофайлу."
-            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Аудиофайл не найден."
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "YouTube отклонил загрузку аудио. Попробуй ещё раз."
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "No access to the audio file."
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Audio file not found."
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "YouTube rejected the audio download. Try again."
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Поток прервался. Проверь интернет."
-            else -> "Не удалось воспроизвести трек."
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "The stream was interrupted. Check your connection."
+            else -> "Couldn't play the track."
         }
     }
 

@@ -61,20 +61,20 @@ internal class LocalLibraryRepository(context: Context) {
                             LocalTrack(
                                 uri = ContentUris.withAppendedId(external, cursor.getLong(index(Media._ID))),
                                 title = cursor.label(index(Media.TITLE))
-                                    ?: filename?.substringBeforeLast('.') ?: "Без названия",
+                                    ?: filename?.substringBeforeLast('.') ?: "Untitled",
                                 artist = cursor.label(index(Media.ARTIST)).orEmpty(),
                                 album = cursor.label(index(Media.ALBUM)),
                                 artwork = albumId.takeIf { it > 0 }?.let {
                                     ContentUris.withAppendedId(albumArt, it)
                                 },
-                                folder = folder?.ifBlank { null } ?: "Без папки",
+                                folder = folder?.ifBlank { null } ?: "No folder",
                                 format = format.uppercase(Locale.ROOT),
                                 durationMs = cursor.getLong(index(Media.DURATION)).takeIf { it > 0 },
                             ),
                         )
                     }
                 }
-            } ?: throw IOException("Не удалось открыть медиатеку Android.")
+            } ?: throw IOException("Couldn't open the Android media library.")
     }
 
     private fun Cursor.label(index: Int): String? =

@@ -125,8 +125,8 @@ class YtmParserTest {
             """{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Not available in your country"}}""",
         )
         assertNull(YtmParser.audio(signIn))
-        assertTrue(YtmParser.playabilityError(signIn).contains("вход"))
-        assertTrue(YtmParser.playabilityError(regional).contains("регионе"))
-        assertTrue(YtmParser.playabilityError(JSONObject()).contains("аудиопоток"))
+        assertTrue(YtmParser.playabilityError(signIn).contains("signing in"))
+        assertTrue(YtmParser.playabilityError(regional).contains("region"))
+        assertTrue(YtmParser.playabilityError(JSONObject()).contains("audio stream"))
     }
 }

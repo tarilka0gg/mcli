@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 270" width="1280" height="270" role="img" aria-label="music-cli ecosystem: 5 audio sources, Rust Hi-Res core, 5 platforms">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 270" width="1280" height="270" role="img" aria-label="music-cli ecosystem: 2 audio sources, Rust Hi-Res core, 5 platforms">
   <defs>
     <linearGradient id="cardBg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0B1017"/>
@@ -18,22 +18,13 @@
 
   <!-- Column 1: Sources -->
   <g transform="translate(36, 26)" font-family="'JetBrains Mono', Consolas, monospace">
-    <text x="0" y="16" font-size="12" font-weight="700" fill="#3FE0A8" letter-spacing="1.2">01 · ИСТОЧНИКИ</text>
-    <g transform="translate(0, 32)" font-size="13" fill="#D5E3F0">
+    <text x="0" y="16" font-size="12" font-weight="700" fill="#3FE0A8" letter-spacing="1.2">01 · SOURCES</text>
+    <g transform="translate(0, 72)" font-size="13" fill="#D5E3F0">
       <rect x="0" y="0"   width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="21"><tspan fill="#3FE0A8">[1]</tspan> Локальные Hi-Res (FLAC, WAV, ALAC)</text>
+      <text x="14" y="21"><tspan fill="#3FE0A8">[1]</tspan> Local Hi-Res (FLAC, WAV, ALAC)</text>
 
       <rect x="0" y="40"  width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="61"><tspan fill="#3FE0A8">[2]</tspan> YouTube Music · Моя волна</text>
-
-      <rect x="0" y="80"  width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="101"><tspan fill="#3FE0A8">[3]</tspan> Интернет-радио (21+ · FLAC)</text>
-
-      <rect x="0" y="120" width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="141"><tspan fill="#3FE0A8">[4]</tspan> Яндекс Музыка · Лайки · Волна</text>
-
-      <rect x="0" y="160" width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="181"><tspan fill="#3FE0A8">[5]</tspan> SoundCloud · Поиск · Плейлисты</text>
+      <text x="14" y="61"><tspan fill="#3FE0A8">[2]</tspan> SoundCloud · Search · Likes</text>
     </g>
   </g>
 
@@ -43,16 +34,16 @@
 
   <!-- Column 2: Core Engine -->
   <g transform="translate(448, 26)" font-family="'JetBrains Mono', Consolas, monospace">
-    <text x="0" y="16" font-size="12" font-weight="700" fill="#5CE1E6" letter-spacing="1.2">02 · ЯДРО MUSIC-CLI (RUST)</text>
+    <text x="0" y="16" font-size="12" font-weight="700" fill="#5CE1E6" letter-spacing="1.2">02 · MUSIC-CLI CORE (RUST)</text>
     <rect x="0" y="32" width="384" height="192" rx="12" fill="url(#coreGrad)" stroke="#3FE0A8" stroke-width="1.5"/>
 
-    <text x="20" y="64" font-size="15" font-weight="700" fill="#FFFFFF">Один бинарник · Ноль лишнего</text>
-    <text x="20" y="92" font-size="12.5" fill="#B8D4E6">• Symphonia + Rubato sinc-ресемплинг</text>
-    <text x="20" y="114" font-size="12.5" fill="#B8D4E6">• 5-полосный biquad EQ + пресеты</text>
+    <text x="20" y="64" font-size="15" font-weight="700" fill="#FFFFFF">One binary · Nothing extra</text>
+    <text x="20" y="92" font-size="12.5" fill="#B8D4E6">• Symphonia + Rubato sinc resampling</text>
+    <text x="20" y="114" font-size="12.5" fill="#B8D4E6">• 5-band biquad EQ + presets</text>
     <text x="20" y="136" font-size="12.5" fill="#B8D4E6">• ASCII / Pixel / HD (Kitty·Sixel·iTerm2)</text>
-    <text x="20" y="158" font-size="12.5" fill="#B8D4E6">• FFT-спектр + Zen-караоке (LRC / lrclib)</text>
-    <text x="20" y="180" font-size="12.5" fill="#B8D4E6">• SMTC / MPRIS2 · Трей · Discord RPC</text>
-    <text x="20" y="202" font-size="12.5" fill="#3FE0A8">• Импорт Spotify / M3U / CSV (F7)</text>
+    <text x="20" y="158" font-size="12.5" fill="#B8D4E6">• FFT spectrum + Zen karaoke (LRC / lrclib)</text>
+    <text x="20" y="180" font-size="12.5" fill="#B8D4E6">• SMTC / MPRIS2 · Tray · Discord RPC</text>
+    <text x="20" y="202" font-size="12.5" fill="#3FE0A8">• Spotify / M3U / CSV import (F7)</text>
   </g>
 
   <!-- Connector 2 -->
@@ -61,7 +52,7 @@
 
   <!-- Column 3: Platforms -->
   <g transform="translate(934, 26)" font-family="'JetBrains Mono', Consolas, monospace">
-    <text x="0" y="16" font-size="12" font-weight="700" fill="#7B8CFF" letter-spacing="1.2">03 · ПЛАТФОРМЫ</text>
+    <text x="0" y="16" font-size="12" font-weight="700" fill="#7B8CFF" letter-spacing="1.2">03 · PLATFORMS</text>
     <g transform="translate(0, 32)" font-size="13" fill="#D5E3F0">
       <rect x="0" y="0"   width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
       <text x="14" y="21"><tspan fill="#5CE1E6">WIN</tspan>  Windows x64 &amp; x86 · WASAPI</text>
@@ -76,7 +67,7 @@
       <text x="14" y="141"><tspan fill="#3FE0A8">APK</tspan>  Android 8.0+ · Compose + Media3</text>
 
       <rect x="0" y="160" width="310" height="32" rx="7" fill="#121B26" stroke="#223447"/>
-      <text x="14" y="181"><tspan fill="#7B8CFF">TMX</tspan>  Termux · CLI на Android</text>
+      <text x="14" y="181"><tspan fill="#7B8CFF">TMX</tspan>  Termux · CLI on Android</text>
     </g>
   </g>
 </svg>

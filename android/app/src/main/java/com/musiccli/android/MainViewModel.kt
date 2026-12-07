@@ -79,7 +79,7 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
                 throw e
             } catch (_: Exception) {
                 library.update {
-                    it.copy(loading = false, error = "Не удалось прочитать медиатеку. Проверь доступ к аудио.")
+                    it.copy(loading = false, error = "Couldn't read the media library. Check audio access.")
                 }
             }
         }
@@ -110,7 +110,7 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
                 throw e
             } catch (e: Exception) {
                 val message = (e as? YtmException)?.message
-                    ?: "Не удалось загрузить результаты. Проверь интернет."
+                    ?: "Couldn't load results. Check your connection."
                 search.update { it.copy(loading = false, error = message) }
             }
         }

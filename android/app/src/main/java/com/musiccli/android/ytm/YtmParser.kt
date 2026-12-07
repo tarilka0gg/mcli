@@ -194,12 +194,12 @@ internal object YtmParser {
         val reason = root.optJSONObject("playabilityStatus")?.string("reason").orEmpty().lowercase()
         return when {
             status == "LOGIN_REQUIRED" || status == "AGE_CHECK_REQUIRED" ||
-                status == "AGE_VERIFICATION_REQUIRED" -> "Для этого трека YouTube требует вход в аккаунт."
+                status == "AGE_VERIFICATION_REQUIRED" -> "YouTube requires signing in for this track."
             status == "GEO_RESTRICTED" || "country" in reason || "region" in reason ->
-                "Трек недоступен в твоём регионе."
+                "This track isn't available in your region."
             status == "LIVE_STREAM_OFFLINE" || status == "UNPLAYABLE" || status == "ERROR" ->
-                "YouTube не разрешает воспроизвести этот трек."
-            else -> "YouTube не предоставил прямой аудиопоток для этого трека."
+                "YouTube doesn't allow playing this track."
+            else -> "YouTube didn't provide a direct audio stream for this track."
         }
     }
 

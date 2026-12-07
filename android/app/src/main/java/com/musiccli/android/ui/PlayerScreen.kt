@@ -55,20 +55,20 @@ internal fun MiniPlayer(state: PlaybackState, player: PlayerController, openPlay
     ) {
         Column(
             Modifier.weight(1f).heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "Открыть плеер", onClick = openPlayer)
+                .clickable(role = Role.Button, onClickLabel = "Open player", onClick = openPlayer)
                 .padding(start = 4.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                track?.title ?: "Ничего не играет",
+                track?.title ?: "Nothing playing",
                 color = if (track == null) TerminalMuted else TerminalText,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             val detail = when {
                 state.error != null -> state.error
-                state.buffering -> "Загружаю аудио…"
+                state.buffering -> "Loading audio…"
                 track != null -> listOfNotNull(track.source, track.artist.ifBlank { null }).joinToString(" · ")
-                !state.connected && state.connectionError == null -> "Подключаю плеер…"
+                !state.connected && state.connectionError == null -> "Connecting player…"
                 else -> null
             }
             if (!detail.isNullOrBlank()) {
@@ -82,9 +82,9 @@ internal fun MiniPlayer(state: PlaybackState, player: PlayerController, openPlay
         }
         TerminalButton(
             if (state.showPause) "❚❚" else "▶", player::togglePlay,
-            enabled = track != null, description = if (state.showPause) "Пауза" else "Воспроизвести",
+            enabled = track != null, description = if (state.showPause) "Pause" else "Play",
         )
-        TerminalButton(">|", player::next, enabled = state.canNext, description = "Следующий трек")
+        TerminalButton(">|", player::next, enabled = state.canNext, description = "Next track")
     }
 }
 
@@ -93,9 +93,9 @@ internal fun PlayerScreen(state: PlaybackState, player: PlayerController) {
     val track = state.current
     if (track == null) {
         if (!state.connected && state.connectionError == null) {
-            LoadingIndicator("Подключаю плеер…")
+            LoadingIndicator("Connecting player…")
         } else if (state.connected) {
-            StatusPanel("Очередь пуста. Выбери трек в медиатеке или в YouTube Music.")
+            StatusPanel("The queue is empty. Pick a track from the library or YouTube Music.")
         }
         return
     }
@@ -134,24 +134,24 @@ internal fun PlayerScreen(state: PlaybackState, player: PlayerController) {
                 SeekControls(state, player)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TerminalButton("|<", player::previous, Modifier.weight(1f),
-                        enabled = state.canPrevious, description = "Предыдущий трек")
+                        enabled = state.canPrevious, description = "Previous track")
                     TerminalButton(if (state.showPause) "❚❚" else "▶", player::togglePlay, Modifier.weight(1f),
-                        description = if (state.showPause) "Пауза" else "Воспроизвести")
+                        description = if (state.showPause) "Pause" else "Play")
                     TerminalButton(">|", player::next, Modifier.weight(1f),
-                        enabled = state.canNext, description = "Следующий трек")
+                        enabled = state.canNext, description = "Next track")
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val repeat = when (state.repeatMode) {
-                        Player.REPEAT_MODE_ONE -> "Трек"
-                        Player.REPEAT_MODE_ALL -> "Очередь"
-                        else -> "Выкл"
+                        Player.REPEAT_MODE_ONE -> "Track"
+                        Player.REPEAT_MODE_ALL -> "Queue"
+                        else -> "Off"
                     }
                     TerminalButton(
-                        "Повтор · $repeat", player::toggleRepeat, Modifier.weight(1f),
+                        "Repeat · $repeat", player::toggleRepeat, Modifier.weight(1f),
                         color = if (state.repeatMode == Player.REPEAT_MODE_OFF) TerminalMuted else TerminalGreen,
                     )
                     TerminalButton(
-                        if (state.shuffle) "Случайно · Вкл" else "Случайно · Выкл",
+                        if (state.shuffle) "Shuffle · On" else "Shuffle · Off",
                         player::toggleShuffle, Modifier.weight(1f),
                         color = if (state.shuffle) TerminalGreen else TerminalMuted,
                     )
@@ -160,14 +160,14 @@ internal fun PlayerScreen(state: PlaybackState, player: PlayerController) {
         }
         if (state.error != null) {
             item {
-                StatusPanel(state.error, TerminalAmber) { TerminalButton("Повторить", player::retryTrack) }
+                StatusPanel(state.error, TerminalAmber) { TerminalButton("Retry", player::retryTrack) }
             }
         } else if (state.buffering) {
-            item { LoadingIndicator("Загружаю аудио…") }
+            item { LoadingIndicator("Loading audio…") }
         }
         item {
             Text(
-                "Очередь · ${state.queue.size}", color = TerminalCyan,
+                "Queue · ${state.queue.size}", color = TerminalCyan,
                 modifier = Modifier.padding(vertical = 4.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -278,7 +278,7 @@ private fun SeekControls(state: PlaybackState, player: PlayerController) {
                 inactiveTrackColor = TerminalBorder,
                 disabledInactiveTrackColor = TerminalBorder,
             ),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" },
         )
     }
 }

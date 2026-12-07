@@ -50,8 +50,8 @@ internal fun LocalScreen(
     grantAudio: () -> Unit,
 ) {
     if (!state.permissionGranted) {
-        StatusPanel("Дай доступ к аудиофайлам, чтобы открыть локальную медиатеку.", TerminalAmber) {
-            TerminalButton("Дать доступ", grantAudio)
+        StatusPanel("Grant audio access to open the local library.", TerminalAmber) {
+            TerminalButton("Grant access", grantAudio)
         }
         return
     }
@@ -67,24 +67,24 @@ internal fun LocalScreen(
     }
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SearchField(state.query, model::setLocalQuery, "Фильтр треков", focus)
+        SearchField(state.query, model::setLocalQuery, "Filter tracks", focus)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TerminalButton(
-                state.folder ?: "Все папки",
+                state.folder ?: "All folders",
                 { choosingFolder = true },
                 modifier = Modifier.weight(1f),
                 enabled = state.tracks.isNotEmpty(),
                 color = TerminalCyan,
             )
-            TerminalButton("Обновить", model::reloadLibrary, enabled = !state.loading)
+            TerminalButton("Refresh", model::reloadLibrary, enabled = !state.loading)
         }
         when {
-            state.loading -> LoadingIndicator("Читаю медиатеку…")
+            state.loading -> LoadingIndicator("Reading library…")
             state.error != null -> StatusPanel(state.error, TerminalAmber) {
-                TerminalButton("Повторить", model::reloadLibrary)
+                TerminalButton("Retry", model::reloadLibrary)
             }
-            state.tracks.isEmpty() -> StatusPanel("Android пока не нашёл аудиофайлы.")
-            tracks.isEmpty() -> StatusPanel("По этому фильтру ничего не найдено.")
+            state.tracks.isEmpty() -> StatusPanel("Android hasn't found any audio files yet.")
+            tracks.isEmpty() -> StatusPanel("Nothing matches this filter.")
             else -> LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -123,14 +123,14 @@ private fun FolderDialog(
                 .border(1.dp, TerminalBorder).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Папки", color = TerminalCyan, style = MaterialTheme.typography.titleMedium)
+            Text("Folders", color = TerminalCyan, style = MaterialTheme.typography.titleMedium)
             LazyColumn(
                 Modifier.heightIn(max = 380.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 item {
                     TerminalButton(
-                        "Все папки", { select(null) }, Modifier.fillMaxWidth(),
+                        "All folders", { select(null) }, Modifier.fillMaxWidth(),
                         color = if (selected == null) TerminalGreen else TerminalText,
                     )
                 }
@@ -159,18 +159,18 @@ internal fun YouTubeScreen(state: SearchState, model: MainViewModel, connected: 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SearchField(
-                state.query, model::setYtmQuery, "Поиск YouTube Music", focus,
+                state.query, model::setYtmQuery, "Search YouTube Music", focus,
                 modifier = Modifier.weight(1f), submit = submit,
             )
-            TerminalButton("Найти", submit, enabled = state.query.isNotBlank())
+            TerminalButton("Search", submit, enabled = state.query.isNotBlank())
         }
         when {
-            state.loading -> LoadingIndicator("Ищу треки…")
+            state.loading -> LoadingIndicator("Searching tracks…")
             state.error != null -> StatusPanel(state.error, TerminalAmber) {
-                TerminalButton("Повторить", { state.submittedQuery?.let(model::submitYtmSearch) })
+                TerminalButton("Retry", { state.submittedQuery?.let(model::submitYtmSearch) })
             }
-            state.submittedQuery == null -> StatusPanel("Введи название трека или имя исполнителя.")
-            state.tracks.isEmpty() -> StatusPanel("Ничего не найдено.")
+            state.submittedQuery == null -> StatusPanel("Enter a track title or artist name.")
+            state.tracks.isEmpty() -> StatusPanel("Nothing found.")
             else -> LazyColumn(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -1,20 +1,22 @@
-# Доверие к сборке Windows
+# Trust in the Windows build
 
-Официальный `music.exe` собирается в GitHub Actions из открытого кода и выпускается без подписи Authenticode. SmartScreen учитывает репутацию издателя и конкретного хеша файла, поэтому новый бинарник может показать предупреждение. При антивирусной проверке на оценку также могут влиять запуск дочернего `yt-dlp`, HTTPS-соединения и вызовы Windows DPAPI. Плеер использует их для получения медиа и защиты своего файла сессии. Причину конкретного антивирусного срабатывания определяет отчёт соответствующего движка. [Как SmartScreen оценивает репутацию](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+The upstream `music.exe` is built in GitHub Actions from open source and released without an Authenticode signature. SmartScreen takes publisher and per-file hash reputation into account, so a new binary may show a warning. Antivirus scoring can also be influenced by HTTPS connections and Windows DPAPI calls, which the player uses to fetch media and protect its own session file. The reason for any specific antivirus detection is determined by that engine's report. [How SmartScreen evaluates reputation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-## Когда читаются данные браузера
+## Account data
 
-Плеер запускает `yt-dlp --cookies-from-browser` только после того, как ты выбираешь импорт из браузера, задаёшь профиль и отдельно подтверждаешь доступ. `yt-dlp` читает cookies выбранного профиля и пишет временный экспорт. Плеер отбирает из него действующие защищённые cookies разрешённых доменов и путей YouTube и Google, затем удаляет временный экспорт. При импорте `cookies.txt` читается выбранный тобой файл. Вход по коду и восстановление сохранённой сессии обходятся без чтения профиля браузера. В Windows сессия плеера хранится с шифрованием DPAPI текущего пользователя.
+The player never reads your browser profile. To log in to SoundCloud you press `L` and paste the value of the `oauth_token` cookie yourself; nothing is extracted from the browser automatically. Treat that token like a password: anyone who has it can act as your SoundCloud account. To revoke it, log out of soundcloud.com in the browser.
 
-## Как проверить файл
+The token is saved in the `sc-session` file in the app data folder (`music --cache-info` shows where). On Windows the file is encrypted with DPAPI for your user account; on Linux and macOS it is written with owner-only permissions (`0600`), and the player refuses to read it if other users can access it. Logging out with `L` deletes it.
 
-Скачай `music.exe` и `SHA256SUMS` с одной страницы релиза. В PowerShell из папки загрузки выполни:
+## How to verify a file
+
+Download the release binary and `SHA256SUMS` from the same release page. In PowerShell, from the download folder, run:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\music.exe
 Select-String -LiteralPath .\SHA256SUMS -Pattern '\s+music\.exe$'
 ```
 
-Сравни все 64 символа SHA-256. Совпадение подтверждает, что файл совпадает с опубликованным артефактом.
+Compare all 64 characters of the SHA-256. A match confirms the file is identical to the published artifact. Note that the upstream releases are the original version of the project and still include sources (such as YouTube Music) that were removed from this build.
 
-Для самостоятельной сборки открой исходники нужного релиза, запусти `cargo build --release --locked` в среде Rust MSVC и возьми `target\release\term-player.exe`.
+To build it yourself, open the source of the release you need, run `cargo build --release --locked` in a Rust MSVC environment, and take `target\release\term-player.exe`.

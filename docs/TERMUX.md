@@ -1,10 +1,10 @@
-# music-cli в Termux
+# music-cli in Termux
 
-Тестовая терминальная версия собирается прямо в Termux из исходников. Для установки приложения с системным уведомлением и управлением с экрана блокировки скачай [Android APK](../README.md#android).
+The terminal version is built from source directly in Termux. For an app with a system notification and lock-screen controls, use the [Android app](../README.md#android) instead.
 
-## Установка
+## Installation
 
-В обычной сессии Termux установи инструменты сборки и PulseAudio:
+In a regular Termux session, install the build tools and PulseAudio:
 
 ```sh
 pkg update
@@ -15,41 +15,32 @@ cd music-cli
 sh scripts/build-termux.sh
 ```
 
-Скрипт использует Android-цель установленного Rust, например `aarch64-linux-android` на ARM64 или `armv7-linux-androideabi` на 32-битном ARM. Он собирает с `cargo build --release --locked` и устанавливает команду `music` в `$PREFIX/bin` рядом с маркером `music.music-cli.sha256`. Для проверки версии выполни `music --version`.
+The script uses the Android target of the installed Rust toolchain, for example `aarch64-linux-android` on ARM64 or `armv7-linux-androideabi` on 32-bit ARM. It builds with `cargo build --release --locked` and installs the `music` command into `$PREFIX/bin` next to a `music.music-cli.sha256` marker. Run `music --version` to check the result.
 
-- Сборка без установки: `sh scripts/build-termux.sh --no-install`.
-- Установка под другим именем: `sh scripts/build-termux.sh --name music-cli`.
-- Для доступа к папке «Music» во внутреннем хранилище выполни `termux-setup-storage`, выдай разрешение Android и запусти `music "$HOME/storage/music"`. Исходники и `target` держи внутри `$HOME` Termux, где разрешён запуск бинарников.
+- Build without installing: `sh scripts/build-termux.sh --no-install`.
+- Install under a different name: `sh scripts/build-termux.sh --name music-cli`.
+- To access the "Music" folder in internal storage, run `termux-setup-storage`, grant the Android permission, then start `music "$HOME/storage/music"`. Keep the sources and `target` inside Termux's `$HOME`, where running binaries is allowed.
 
-## Звук и фон
+## Audio and background playback
 
 ```sh
 pulseaudio --start
 pactl info
 termux-wake-lock
 music "$HOME/storage/music"
-# После выхода из плеера
+# After quitting the player
 termux-wake-unlock
 ```
 
-CLI передаёт стерео PCM 48 кГц через `pacat` на системный выход PulseAudio. Пакет PulseAudio в Termux по умолчанию использует OpenSL ES. Если на Android 8.0+ с ним тишина, в `$PREFIX/etc/pulse/default.pa` можно отключить `load-module module-sles-sink`, включить `load-module module-aaudio-sink` и перезапустить PulseAudio командами `pulseaudio --kill` и `pulseaudio --start`. [Конфигурация пакета Termux](https://github.com/termux/termux-packages/blob/master/packages/pulseaudio/build.sh)
+The CLI sends 48 kHz stereo PCM through `pacat` to the system PulseAudio output. The Termux PulseAudio package uses OpenSL ES by default. If you hear silence on Android 8.0+, you can disable `load-module module-sles-sink` in `$PREFIX/etc/pulse/default.pa`, enable `load-module module-aaudio-sink`, and restart PulseAudio with `pulseaudio --kill` and `pulseaudio --start`. [Termux package configuration](https://github.com/termux/termux-packages/blob/master/packages/pulseaudio/build.sh)
 
-Оставь сессию Termux открытой. `termux-wake-lock` удерживает процессор активным при выключенном экране. Если Android останавливает Termux, проверь системные ограничения фоновой работы и экономии батареи.
+Keep the Termux session open. `termux-wake-lock` keeps the CPU awake while the screen is off. If Android kills Termux, check the system's background-activity and battery-saver restrictions.
 
-## YouTube Music
+## SoundCloud
 
-Для воспроизведения и скачивания установи `yt-dlp` и поддерживаемый JS runtime в Termux:
+The terminal player has two sources: the local library and SoundCloud. To log in, press `L` and paste the value of the `oauth_token` cookie from soundcloud.com (see the [README](../README.md#soundcloud)). No extra tools such as `yt-dlp` or Node.js are needed.
 
-```sh
-pkg install python python-pip nodejs
-python -m pip install -U 'yt-dlp[default]'
-yt-dlp --version
-```
+## Limitations
 
-Плеер найдёт `yt-dlp` и Node.js 22 или новее в `PATH`. Встроенная кнопка установки помощника в Termux подсказывает команду для Python. Данные Chrome и других Android-приложений закрыты их песочницами. Для входа можно использовать импорт уже подготовленного `cookies.txt`.
-
-## Ограничения
-
-- В терминальной версии доступны только общий выход PulseAudio и выбор маршрута средствами Android. CPAL AAudio используется в приложениях с Java-контекстом. Linux MPRIS, Windows WASAPI Exclusive и Discord Rich Presence в обычной сессии Termux недоступны.
-- Android может завершить Termux при нехватке памяти или по правилам энергосбережения. Для системных медиакнопок и экрана блокировки есть нативный APK.
-- Доступность потоков YouTube Music зависит от трека, сессии и ответа сервиса.
+- The terminal version supports only the shared PulseAudio output; route selection is handled by Android. CPAL AAudio is used in apps with a Java context. Linux MPRIS, Windows WASAPI Exclusive and Discord Rich Presence are not available in a regular Termux session.
+- Android may kill Termux when memory runs low or under power-saving rules. For system media buttons and the lock screen, use the native APK.

@@ -48,7 +48,7 @@ internal class YtmClient {
 
     // Media3 calls this on its loading thread when it opens or seeks in a stream.
     fun resolve(videoId: String): YtmParser.Audio {
-        if (!YtmParser.isVideoId(videoId)) throw YtmException("Некорректный ID трека YouTube Music.")
+        if (!YtmParser.isVideoId(videoId)) throw YtmException("Invalid YouTube Music track ID.")
         var playbackError: YtmException? = null
         var requestError: IOException? = null
         for (client in playerClients) {
@@ -66,7 +66,7 @@ internal class YtmClient {
                 playbackError = YtmException(YtmParser.playabilityError(root))
             }
         }
-        throw playbackError ?: requestError ?: YtmException("YouTube Music сейчас недоступен.")
+        throw playbackError ?: requestError ?: YtmException("YouTube Music is unavailable right now.")
     }
 
     private fun request(origin: String, endpoint: String, client: Client, body: JSONObject): Call {
@@ -91,29 +91,29 @@ internal class YtmClient {
     private fun read(response: Response): JSONObject = response.use {
         if (!it.isSuccessful) {
             val message = when (it.code) {
-                401 -> "YouTube Music требует вход в аккаунт."
-                403 -> "YouTube Music ограничил доступ (HTTP 403)."
-                429 -> "YouTube Music ограничил частоту запросов. Попробуй позже."
-                else -> "YouTube Music ответил с ошибкой HTTP ${it.code}."
+                401 -> "YouTube Music requires signing in."
+                403 -> "YouTube Music restricted access (HTTP 403)."
+                429 -> "YouTube Music rate-limited requests. Try again later."
+                else -> "YouTube Music responded with HTTP error ${it.code}."
             }
             throw YtmException(message)
         }
 
-        val source = it.body?.source() ?: throw YtmException("YouTube Music прислал пустой ответ.")
+        val source = it.body?.source() ?: throw YtmException("YouTube Music returned an empty response.")
         if (source.request(8L * 1024 * 1024 + 1)) {
-            throw YtmException("Ответ YouTube Music слишком большой.")
+            throw YtmException("The YouTube Music response is too large.")
         }
         try {
             val root = JSONObject(source.readUtf8())
-            if (root.has("error")) throw YtmException("YouTube Music отклонил запрос.")
+            if (root.has("error")) throw YtmException("YouTube Music rejected the request.")
             root
         } catch (e: JSONException) {
-            throw YtmException("YouTube Music прислал непонятный ответ.", e)
+            throw YtmException("YouTube Music returned an unrecognized response.", e)
         }
     }
 
     private fun networkError(error: IOException): IOException =
-        error as? YtmException ?: YtmException("Не удалось связаться с YouTube Music. Проверь интернет.", error)
+        error as? YtmException ?: YtmException("Couldn't reach YouTube Music. Check your connection.", error)
 
     companion object {
         private const val MUSIC_ORIGIN = "https://music.youtube.com"

@@ -80,7 +80,7 @@ class PlaybackService : MediaSessionService() {
         if (cached != null && cached.validUntil > SystemClock.elapsedRealtime()) return cached.uri
 
         val id = uri.lastPathSegment?.takeIf(YtmParser::isVideoId)
-            ?: throw YtmException("Некорректный ID трека YouTube Music.")
+            ?: throw YtmException("Invalid YouTube Music track ID.")
         val resolved = Uri.parse(ytm.resolve(id).url)
         // Signed URLs expire. Reuse a URL briefly for range requests, then resolve it again.
         streams.put(uri, CachedStream(resolved, SystemClock.elapsedRealtime() + 120_000L))
