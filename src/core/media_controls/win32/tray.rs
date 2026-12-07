@@ -54,7 +54,7 @@ impl Tray {
 
     pub fn window(&mut self, action: WindowAction, events: &Events) {
         let Some(console) = self.valid_console() else {
-            events.diagnostic("Трей: скрытие окна доступно только в классической консоли Windows");
+            events.diagnostic("Tray: hiding the window only works in the classic Windows console");
             return;
         };
         if action == WindowAction::Show || self.hidden || unsafe { IsIconic(console) } != 0 {
@@ -63,10 +63,10 @@ impl Tray {
             self.hidden = unsafe { ShowWindowAsync(console, SW_HIDE) } != 0;
             self.focus_until = None;
             if !self.hidden {
-                events.diagnostic("Трей: не удалось скрыть окно консоли");
+                events.diagnostic("Tray: could not hide the console window");
             }
         } else {
-            events.diagnostic("Трей: включи значок в настройках, чтобы скрыть окно");
+            events.diagnostic("Tray: enable the icon in settings to hide the window");
         }
     }
 
@@ -134,7 +134,7 @@ impl Tray {
         self.icon_added =
             !data.hIcon.is_null() && unsafe { Shell_NotifyIconW(NIM_ADD, &data) != 0 };
         if !self.icon_added {
-            events.diagnostic("Трей: системный значок недоступен");
+            events.diagnostic("Tray: system icon unavailable");
         }
     }
 
@@ -166,7 +166,7 @@ impl Tray {
                     events.send(command);
                 }
                 Ok(None) => {}
-                Err(error) => events.diagnostic(format!("Меню трея: {error}")),
+                Err(error) => events.diagnostic(format!("Tray menu: {error}")),
             },
             _ => {}
         }
@@ -179,20 +179,20 @@ impl Tray {
                 .valid_console()
                 .is_some_and(|hwnd| unsafe { IsIconic(hwnd) } != 0);
         let visibility = if restore {
-            w!("Показать окно")
+            w!("Show window")
         } else {
-            w!("Скрыть окно")
+            w!("Hide window")
         };
         let play_pause = if state.status == PlaybackStatus::Playing {
-            w!("Пауза")
+            w!("Pause")
         } else {
-            w!("Пуск")
+            w!("Play")
         };
         menu.add(1, visibility.as_ptr(), self.valid_console().is_some())?;
         menu.add(2, play_pause.as_ptr(), state.can_pause || state.can_play)?;
-        menu.add(3, w!("Следующий трек").as_ptr(), state.can_next)?;
-        menu.add(4, w!("Предыдущий трек").as_ptr(), state.can_previous)?;
-        menu.add(5, w!("Выход").as_ptr(), true)?;
+        menu.add(3, w!("Next track").as_ptr(), state.can_next)?;
+        menu.add(4, w!("Previous track").as_ptr(), state.can_previous)?;
+        menu.add(5, w!("Quit").as_ptr(), true)?;
         let mut cursor = POINT::default();
         unsafe {
             if GetCursorPos(&mut cursor) == 0 {

@@ -11,7 +11,7 @@ use url::Url;
 
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TRACKS: usize = 10_000;
-const SPOTIFY_CSV: &str = "Для полного списка экспортируй плейлист в CSV и импортируй файл.";
+const SPOTIFY_CSV: &str = "For the full list, export the playlist to CSV and import the file.";
 
 pub(super) struct Source {
     pub name: String,
@@ -31,14 +31,14 @@ impl Source {
     fn validate(mut self) -> Result<Self, String> {
         self.name = sanitize_text(&self.name);
         if self.name.is_empty() {
-            self.name = "Импортированный плейлист".into();
+            self.name = "Imported playlist".into();
         }
         if self.tracks.is_empty() {
-            return Err("В источнике нет треков".into());
+            return Err("The source has no tracks".into());
         }
         if self.tracks.len() > MAX_TRACKS {
             return Err(format!(
-                "В одном импорте поддерживается до {MAX_TRACKS} треков"
+                "An import supports up to {MAX_TRACKS} tracks"
             ));
         }
         self.tracks.iter_mut().for_each(|(track, _)| track.clean());
@@ -52,7 +52,7 @@ pub(super) fn read(input: &str) -> Result<Source, String> {
         || input.starts_with("open.spotify.com/")
     {
         let link = SpotifyLink::parse(input)
-            .ok_or("Нужна ссылка Spotify на плейлист, альбом или трек, либо путь к файлу")?;
+            .ok_or("Enter a Spotify playlist, album or track link, or a file path")?;
         fetch_spotify(&link)?
     } else {
         read_file(&crate::config::expand_user_path(input))?
@@ -69,11 +69,11 @@ fn read_file(path: &Path) -> Result<Source, String> {
         extension.to_ascii_lowercase().as_str(),
         "m3u" | "m3u8" | "txt" | "csv" | "json"
     ) {
-        return Err("Поддерживаются файлы M3U, M3U8, CSV, TXT и JSON".into());
+        return Err("Supported files: M3U, M3U8, CSV, TXT and JSON".into());
     }
     let file = std::fs::File::open(path)
-        .map_err(|error| format!("Не удалось открыть файл · {}", redact(&error.to_string())))?;
-    let text = read_text(file).map_err(|error| format!("Не удалось прочитать файл · {error}"))?;
+        .map_err(|error| format!("Could not open file · {}", redact(&error.to_string())))?;
+    let text = read_text(file).map_err(|error| format!("Could not read file · {error}"))?;
     parse_file(path, &text)
 }
 
@@ -82,11 +82,11 @@ fn read_text(source: impl Read) -> Result<String, String> {
     source
         .take(MAX_SOURCE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Ошибка чтения данных")?;
+        .map_err(|_| "Could not read data")?;
     if bytes.len() as u64 > MAX_SOURCE_BYTES {
-        return Err("Источник превышает предел 8 МБ".into());
+        return Err("The source exceeds the 8 MB limit".into());
     }
-    String::from_utf8(bytes).map_err(|_| "Ожидается текст в UTF-8".into())
+    String::from_utf8(bytes).map_err(|_| "Expected UTF-8 text".into())
 }
 
 fn parse_file(path: &Path, text: &str) -> Result<Source, String> {
@@ -114,7 +114,7 @@ fn parse_file(path: &Path, text: &str) -> Result<Source, String> {
                 .collect(),
         )),
         "json" => parse_json(text, name),
-        _ => Err("Неизвестный формат плейлиста".into()),
+        _ => Err("Unknown playlist format".into()),
     }
 }
 
@@ -128,7 +128,7 @@ fn split_label(label: &str) -> OriginalTrack {
 }
 
 fn m3u(path: &Path, text: &str, name: String) -> Result<Source, String> {
-    let parsed = playlists::parse(path, text).map_err(|_| "Не удалось разобрать пути в M3U")?;
+    let parsed = playlists::parse(path, text).map_err(|_| "Could not parse M3U paths")?;
     let tracks = parsed
         .into_iter()
         .map(|entry| {
@@ -146,7 +146,7 @@ fn m3u(path: &Path, text: &str, name: String) -> Result<Source, String> {
                     None
                 }
                 EntrySource::Unsupported(_) if label.is_none() => {
-                    Some("Неподдерживаемая запись M3U без названия в EXTINF".into())
+                    Some("Unsupported M3U entry without a title in EXTINF".into())
                 }
                 EntrySource::Unsupported(_) => None,
             };
@@ -227,7 +227,7 @@ fn csv_tracks(text: &str) -> Result<Vec<OriginalTrack>, String> {
         }
     }
     let Some((_, delimiter, title, artist, album, duration)) = best else {
-        return Err("В CSV нужен столбец Track Name или Title".into());
+        return Err("The CSV needs a Track Name or Title column".into());
     };
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
@@ -237,7 +237,7 @@ fn csv_tracks(text: &str) -> Result<Vec<OriginalTrack>, String> {
         .records()
         .map(|record| {
             let record =
-                record.map_err(|error| format!("Ошибка CSV · {}", redact(&error.to_string())))?;
+                record.map_err(|error| format!("CSV error · {}", redact(&error.to_string())))?;
             let get = |idx: Option<usize>| idx.and_then(|idx| record.get(idx)).unwrap_or_default();
             Ok(OriginalTrack {
                 title: get(Some(title)).into(),
@@ -272,7 +272,7 @@ struct JsonTrack {
 
 fn parse_json(text: &str, fallback: String) -> Result<Source, String> {
     let raw: JsonList = serde_json::from_str(text).map_err(
-        |_| "Нужен массив треков JSON или объект с полем tracks. У каждого трека нужен title",
+        |_| "Expected a JSON track array or an object with a tracks field. Each track needs a title",
     )?;
     let (name, tracks) = match raw {
         JsonList::Tracks(tracks) => (fallback, tracks),
@@ -374,29 +374,29 @@ fn fetch_spotify(link: &SpotifyLink) -> Result<Source, String> {
     );
     let response = agent.get(&url).call().map_err(|error| match error {
         ureq::Error::StatusCode(code) => spotify_http_error(code),
-        _ => format!("Не удалось связаться со Spotify. {SPOTIFY_CSV}"),
+        _ => format!("Could not reach Spotify. {SPOTIFY_CSV}"),
     })?;
     if !response.status().is_success() {
         return Err(spotify_http_error(response.status().as_u16()));
     }
     let html = read_text(response.into_body().into_reader())
-        .map_err(|error| format!("Ошибка чтения Spotify · {error}. {SPOTIFY_CSV}"))?;
+        .map_err(|error| format!("Spotify read error · {error}. {SPOTIFY_CSV}"))?;
     parse_spotify(link, &html)
 }
 
 fn spotify_http_error(code: u16) -> String {
     match code {
         401 | 403 | 404 | 410 => format!(
-            "Spotify не открыл этот список ({code}). Проверь ссылку и доступ. {SPOTIFY_CSV}"
+            "Spotify did not open this list ({code}). Check the link and access. {SPOTIFY_CSV}"
         ),
-        _ => format!("Spotify вернул HTTP {code}. {SPOTIFY_CSV}"),
+        _ => format!("Spotify returned HTTP {code}. {SPOTIFY_CSV}"),
     }
 }
 
 fn parse_spotify(link: &SpotifyLink, html: &str) -> Result<Source, String> {
     let invalid = || {
         format!(
-            "Spotify не отдал список треков. Возможно, он закрыт или страница изменилась. {SPOTIFY_CSV}"
+            "Spotify did not return a track list. It may be private or the page changed. {SPOTIFY_CSV}"
         )
     };
     let marker = html
@@ -435,7 +435,7 @@ fn parse_spotify(link: &SpotifyLink, html: &str) -> Result<Source, String> {
                 || list.len() >= 50 && reported_total.is_none()
             {
                 Some(format!(
-                    "В Spotify доступно {} записей. Список мог быть усечён. {SPOTIFY_CSV}",
+                    "Spotify reports {} entries. The list may be truncated. {SPOTIFY_CSV}",
                     list.len()
                 ))
             } else {
@@ -478,9 +478,9 @@ fn spotify_track(value: &Value, album: &str) -> (OriginalTrack, Option<String>) 
         .as_str()
         .is_some_and(|kind| kind != "track")
     {
-        Some("Запись Spotify не является музыкальным треком".into())
+        Some("The Spotify entry is not a music track".into())
     } else if title.is_none() {
-        Some("Spotify не показал название трека".into())
+        Some("Spotify did not show the track title".into())
     } else {
         None
     };
@@ -602,7 +602,7 @@ mod tests {
                 .1
                 .as_ref()
                 .unwrap()
-                .contains("музыкальным треком")
+                .contains("music track")
         );
         assert!(source.note.unwrap().contains("CSV"));
 
@@ -654,7 +654,7 @@ mod tests {
         for input in [PLAYLIST, ALBUM, TRACK] {
             let source = read(input).unwrap();
             assert!(!source.tracks[0].0.title.is_empty());
-            println!("{}: {} записей", source.name, source.tracks.len());
+            println!("{}: {} entries", source.name, source.tracks.len());
         }
         let error = read("spotify:playlist:0000000000000000000000")
             .err()

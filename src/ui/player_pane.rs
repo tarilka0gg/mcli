@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let buttons = cover_pane::mode_buttons(app, "Tab:вид".into());
+    let buttons = cover_pane::mode_buttons(app, "Tab:view".into());
     let modes_height = cover_pane::mode_bar_height(&buttons, area.width);
     let spacer = u16::from(area.height >= 24);
     let chunks = Layout::default()
@@ -41,7 +41,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 fn draw_track_info(frame: &mut Frame, app: &App, artist_area: Rect, title_area: Rect) {
     let (artist, title, badge) = match app.current_track() {
         Some(t) => (t.artist.as_str(), t.title.as_str(), t.quality_badge()),
-        None => ("ничего не играет", "выбери трек справа", String::new()),
+        None => ("nothing playing", "pick a track on the right", String::new()),
     };
 
     frame.render_widget(

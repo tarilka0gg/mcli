@@ -26,9 +26,9 @@ impl ScSection {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Search => "Поиск",
-            Self::Likes => "Лайки",
-            Self::Playlists => "Коллекции",
+            Self::Search => "Search",
+            Self::Likes => "Likes",
+            Self::Playlists => "Playlists",
         }
     }
 }

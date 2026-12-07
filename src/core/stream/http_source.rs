@@ -45,20 +45,20 @@ impl HttpAudioError {
 impl std::fmt::Display for HttpAudioError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Forbidden => f.write_str("YouTube отклонил запрос аудио (403). Повтори запуск"),
-            Self::Gone | Self::Expired => f.write_str("Срок действия ссылки на аудио истёк"),
-            Self::RateLimited => f.write_str("YouTube ограничил частоту запросов. Попробуй позже"),
+            Self::Forbidden => f.write_str("YouTube rejected the audio request (403). Try playing again"),
+            Self::Gone | Self::Expired => f.write_str("Audio link has expired"),
+            Self::RateLimited => f.write_str("YouTube rate-limited requests. Try again later"),
             Self::Status(code) => {
-                write!(f, "Аудиосервер YouTube вернул HTTP {code}. Повтори запуск")
+                write!(f, "YouTube audio server returned HTTP {code}. Try playing again")
             }
             Self::Network => {
-                f.write_str("Не удалось связаться с аудиосервером YouTube. Проверь сеть")
+                f.write_str("Could not reach the YouTube audio server. Check your network")
             }
             Self::InvalidRange => {
-                f.write_str("Некорректный ответ HTTP Range (206 / Content-Range)")
+                f.write_str("Invalid HTTP Range response (206 / Content-Range)")
             }
-            Self::Timeout => f.write_str("Аудиосервер YouTube не ответил вовремя. Повтори запуск"),
-            Self::Cancelled => f.write_str("Запрос аудио отменён"),
+            Self::Timeout => f.write_str("YouTube audio server timed out. Try playing again"),
+            Self::Cancelled => f.write_str("Audio request cancelled"),
         }
     }
 }
@@ -386,7 +386,7 @@ impl Seek for RangeMediaSource {
         if !self.is_seekable() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "HTTP-поток без перемотки",
+                "HTTP stream without seeking",
             ));
         }
         self.pos = match style {
@@ -394,7 +394,7 @@ impl Seek for RangeMediaSource {
             SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
             SeekFrom::End(delta) => self.total_len.unwrap().checked_add_signed(delta),
         }
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Некорректная позиция"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid position"))?;
         Ok(self.pos)
     }
 }

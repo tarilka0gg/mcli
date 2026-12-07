@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const BANDS: [u32; 5] = [60, 230, 910, 3_600, 14_000];
-pub const BAND_LABELS: [&str; 5] = ["60 Гц", "230 Гц", "910 Гц", "3,6 кГц", "14 кГц"];
+pub const BAND_LABELS: [&str; 5] = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
 const MAX_GAIN: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

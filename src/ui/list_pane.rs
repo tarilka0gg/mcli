@@ -36,11 +36,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
     let right_hint = match app.active_tab {
         SourceTab::Local => format!(
-            "сорт: {} {}",
+            "sort: {} {}",
             app.config.sort_field.label().to_lowercase(),
             app.config.sort_dir.arrow()
         ),
-        SourceTab::SoundCloud => "L: вход · F1-F3 · D: скачать всё · enter".to_string(),
+        SourceTab::SoundCloud => "L: log in · F1-F3 · D: download all · enter".to_string(),
     };
     let right_w = cells(&right_hint).saturating_add(1);
 
@@ -55,8 +55,8 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let placeholder = match app.active_tab {
-        SourceTab::Local => "/ поиск в списке...",
-        SourceTab::SoundCloud => "/ поиск SoundCloud или ссылка + enter...",
+        SourceTab::Local => "/ search list...",
+        SourceTab::SoundCloud => "/ search SoundCloud or paste link + enter...",
     };
 
     let field = app.search_field();
@@ -163,7 +163,7 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
             app,
             line,
             line.x,
-            "F5 Играть папку",
+            "F5 Play folder",
             Style::default().fg(Color::Cyan),
             Some(HitAction::PlayFolder),
         );
@@ -208,11 +208,11 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     if app.local_rows.is_empty() {
         let msg = if app.scanning {
-            "сканируем папку с музыкой..."
+            "scanning music folder..."
         } else if !app.search_field().as_str().is_empty() {
-            "ничего не найдено"
+            "nothing found"
         } else {
-            "треков не найдено · нажми o → c чтобы выбрать папку"
+            "no tracks found · press o → c to choose a folder"
         };
         frame.render_widget(
             Paragraph::new(vec![
@@ -307,8 +307,8 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 ]))
             } else {
                 let marker = match (&row.key, row.status) {
-                    (_, Some(EntryStatus::Missing)) => "Нет файла · ",
-                    (_, Some(EntryStatus::Unsupported)) => "Не поддерживается · ",
+                    (_, Some(EntryStatus::Missing)) => "Missing file · ",
+                    (_, Some(EntryStatus::Unsupported)) => "Unsupported · ",
                     (LocalRowKey::Back, _) => "← ",
                     (LocalRowKey::Open(LocalLocation::Folder(_)), _) => "▸ ",
                     (LocalRowKey::Open(LocalLocation::Imported(_)), _) => "≡ ",

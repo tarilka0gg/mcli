@@ -113,12 +113,12 @@ impl Store {
         let mut data = Vec::new();
         file.take(MAX_STORE_BYTES + 1).read_to_end(&mut data)?;
         if data.len() as u64 > MAX_STORE_BYTES {
-            return Err(io::Error::other("Файл плейлистов слишком большой"));
+            return Err(io::Error::other("Playlist file is too large"));
         }
         let store: Self = serde_json::from_slice(&data)?;
         if store.version > VERSION {
             return Err(io::Error::other(
-                "Нужна новая версия плеера для чтения плейлистов",
+                "A newer player version is needed to read playlists",
             ));
         }
         Ok(store)
@@ -140,7 +140,7 @@ impl Store {
         let bytes = serde_json::to_vec(&store)?;
         if bytes.len() as u64 > MAX_STORE_BYTES {
             return Err(io::Error::other(
-                "Достигнут предел размера файла плейлистов",
+                "Playlist file size limit reached",
             ));
         }
         if cancelled.load(Ordering::Acquire) {
@@ -243,7 +243,7 @@ fn run(
         Ok(Some(store)) => Outcome::Saved(store),
         Ok(None) => Outcome::Cancelled,
         Err(error) => Outcome::Failed(format!(
-            "Не удалось сохранить плейлист · {}",
+            "Could not save playlist · {}",
             redact(&error.to_string())
         )),
     }
@@ -351,7 +351,7 @@ fn resolve(
     }
     if track.title.is_empty() {
         return Some(Resolution::Missed(
-            "Локальный файл не найден, название трека отсутствует".into(),
+            "Local file not found, track title missing".into(),
         ));
     }
     search(track)
@@ -407,12 +407,12 @@ mod tests {
         let original = original("Artist, Guest", "Song!");
         let preserved = resolve(
             &original,
-            Some("Пропуск источника".into()),
+            Some("Source skipped".into()),
             &LocalMatches::new(&[]),
             |_| panic!("unexpected search"),
         )
         .unwrap();
-        assert!(matches!(preserved, Resolution::Missed(reason) if reason == "Пропуск источника"));
+        assert!(matches!(preserved, Resolution::Missed(reason) if reason == "Source skipped"));
     }
 
     fn playlist(name: &str, track: &Path) -> ImportedPlaylist {
@@ -429,10 +429,10 @@ mod tests {
                 },
                 ImportedEntry {
                     original: original("Original", "Not found"),
-                    resolution: Resolution::Missed("Нет совпадения".into()),
+                    resolution: Resolution::Missed("No match".into()),
                 },
             ],
-            note: Some("Примечание источника".into()),
+            note: Some("Source note".into()),
         }
     }
 
@@ -467,7 +467,7 @@ mod tests {
                 matches!(&playlist.entries[1].resolution, Resolution::YouTube(item) if item["id"] == "ExampleId01")
             );
             assert!(
-                matches!(&playlist.entries[2].resolution, Resolution::Missed(reason) if reason == "Нет совпадения")
+                matches!(&playlist.entries[2].resolution, Resolution::Missed(reason) if reason == "No match")
             );
             assert_eq!(playlist.entries[2].original.album, "My Album");
         }

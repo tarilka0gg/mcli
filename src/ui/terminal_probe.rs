@@ -83,7 +83,7 @@ impl Replies {
         let background = self.background.unwrap_or(fallback);
         let unavailable = |reason| TerminalCaps::unavailable(reason, background);
         if !tty {
-            return unavailable("ввод или вывод без TTY");
+            return unavailable("input or output is not a TTY");
         }
         let protocol = if self.kitty {
             GraphicsProtocol::Kitty
@@ -92,7 +92,7 @@ impl Replies {
         } else if self.sixel {
             GraphicsProtocol::Sixel
         } else {
-            return unavailable("терминал не подтвердил Kitty, Sixel или iTerm2");
+            return unavailable("terminal did not confirm Kitty, Sixel or iTerm2");
         };
         let cell = self
             .cell
@@ -103,7 +103,7 @@ impl Replies {
             })
             .or(geometry.fallback);
         if cell.is_none() {
-            return unavailable("размер ячейки неизвестен");
+            return unavailable("cell size unknown");
         }
         TerminalCaps {
             protocol,

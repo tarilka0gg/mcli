@@ -183,8 +183,8 @@ impl SharedOutput {
             host.default_output_device()
         }
         .ok_or_else(|| match name {
-            Some(target) => format!("Аудиоустройство «{target}» не найдено"),
-            None => "Системный аудиовыход не найден".to_string(),
+            Some(target) => format!("Audio device '{target}' not found"),
+            None => "System audio output not found".to_string(),
         })?;
 
         Self::open_device(device, cons, analysis_prod, shared)
@@ -202,7 +202,7 @@ impl SharedOutput {
             .unwrap_or_else(|_| "Default Output".to_string());
         let default_cfg = device
             .default_output_config()
-            .map_err(|e| format!("Не удалось получить конфигурацию аудио: {e}"))?;
+            .map_err(|e| format!("Could not get audio config: {e}"))?;
 
         let sample_format = default_cfg.sample_format();
         let config: StreamConfig = default_cfg.into();
@@ -243,7 +243,7 @@ impl SharedOutput {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Ошибка открытия F32 потока: {e}"))?,
+                .map_err(|e| format!("Failed to open F32 stream: {e}"))?,
             SampleFormat::F64 => device
                 .build_output_stream(
                     config,
@@ -251,7 +251,7 @@ impl SharedOutput {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Ошибка открытия F64 потока: {e}"))?,
+                .map_err(|e| format!("Failed to open F64 stream: {e}"))?,
             SampleFormat::I32 => device
                 .build_output_stream(
                     config,
@@ -259,7 +259,7 @@ impl SharedOutput {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Ошибка открытия I32 потока: {e}"))?,
+                .map_err(|e| format!("Failed to open I32 stream: {e}"))?,
             SampleFormat::I16 => device
                 .build_output_stream(
                     config,
@@ -267,7 +267,7 @@ impl SharedOutput {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Ошибка открытия I16 потока: {e}"))?,
+                .map_err(|e| format!("Failed to open I16 stream: {e}"))?,
             SampleFormat::U16 => device
                 .build_output_stream(
                     config,
@@ -275,13 +275,13 @@ impl SharedOutput {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Ошибка открытия U16 потока: {e}"))?,
-            other => return Err(format!("Неподдерживаемый формат вывода: {other:?}")),
+                .map_err(|e| format!("Failed to open U16 stream: {e}"))?,
+            other => return Err(format!("Unsupported output format: {other:?}")),
         };
 
         stream
             .play()
-            .map_err(|e| format!("Не удалось запустить поток вывода: {e}"))?;
+            .map_err(|e| format!("Could not start output stream: {e}"))?;
 
         Ok(Self {
             _stream: stream,

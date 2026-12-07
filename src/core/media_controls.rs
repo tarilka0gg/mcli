@@ -168,7 +168,7 @@ impl Background {
             let start = mpris::start(shared, events.clone());
             match start {
                 Ok(worker) => background.worker = Some(worker),
-                Err(error) => events.diagnostic(format!("Фоновое управление: {error}")),
+                Err(error) => events.diagnostic(format!("Background controls: {error}")),
             }
         }
         #[cfg(not(any(windows, target_os = "linux")))]

@@ -14,9 +14,9 @@ impl HotkeyAction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::PlayPause => "Пауза / запуск",
-            Self::Next => "Следующий трек",
-            Self::Previous => "Предыдущий трек",
+            Self::PlayPause => "Pause / play",
+            Self::Next => "Next track",
+            Self::Previous => "Previous track",
         }
     }
 
@@ -46,7 +46,7 @@ pub fn validate_binding(
     if let Some(other) = HotkeyAction::ALL.into_iter().find(|other| {
         *other != action && other.field(config).parse::<Hotkey>().ok() == Some(hotkey)
     }) {
-        return Err(format!("{hotkey} уже назначено: {}", other.label()));
+        return Err(format!("{hotkey} is already assigned: {}", other.label()));
     }
     Ok(hotkey)
 }
@@ -97,7 +97,7 @@ impl FromStr for Hotkey {
                 [ch] if ch.is_ascii_alphanumeric() => Key::Alphanumeric(*ch),
                 [b'F', n @ b'1'..=b'9'] => Key::Function(n - b'0'),
                 [b'F', b'1', n @ b'0'..=b'2'] => Key::Function(10 + n - b'0'),
-                _ => return Err("Неизвестная клавиша. Пример: Ctrl+Alt+Space"),
+                _ => return Err("Unknown key. Example: Ctrl+Alt+Space"),
             },
         };
         let mut modifiers = 0;
@@ -107,10 +107,10 @@ impl FromStr for Hotkey {
                 "ALT" => Self::ALT,
                 "SHIFT" => Self::SHIFT,
                 "WIN" | "SUPER" => Self::SUPER,
-                _ => return Err("Допустимые модификаторы: Ctrl, Alt, Shift, Super (Win)"),
+                _ => return Err("Allowed modifiers: Ctrl, Alt, Shift, Super (Win)"),
             };
             if modifiers & modifier != 0 {
-                return Err("Модификатор указан дважды");
+                return Err("Modifier given twice");
             }
             modifiers |= modifier;
         }

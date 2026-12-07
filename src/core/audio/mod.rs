@@ -121,7 +121,7 @@ impl AudioEngine {
                     return Err(error);
                 }
                 let opened = open_output(device, OutputMode::Shared, &shared_state)?;
-                fallback_msg = Some(format!("Exclusive недоступен ({error}) → Shared"));
+                fallback_msg = Some(format!("Exclusive unavailable ({error}) → Shared"));
                 Ok(opened)
             })
         };
@@ -129,7 +129,7 @@ impl AudioEngine {
             Ok(opened) => opened,
             Err(error) if initial_device.is_some() => {
                 let opened = try_output(None)?;
-                fallback_msg = Some(format!("{error} · выбран системный выход"));
+                fallback_msg = Some(format!("{error} · system output selected"));
                 opened
             }
             Err(error) => return Err(error),
@@ -167,7 +167,7 @@ impl AudioEngine {
                     open_output,
                 );
             })
-            .map_err(|e| format!("Не удалось запустить аудиопоток: {e}"))?;
+            .map_err(|e| format!("Could not start the audio stream: {e}"))?;
 
         Ok((
             Self {
@@ -546,7 +546,7 @@ fn run_control_loop(
                         released = true;
                         if last_recovery.is_some_and(|last| last.elapsed() < Duration::from_secs(2))
                         {
-                            Err("Аудиовыход повторно отключился".into())
+                            Err("The audio output disconnected again".into())
                         } else {
                             last_recovery = Some(Instant::now());
                             open_output(None, mode, &shared).or_else(|error| {
@@ -597,7 +597,7 @@ fn run_control_loop(
                         match resumed {
                             Ok(resumed) => Ok((opened, resumed, None)),
                             Err(error) if reason.is_some() => Ok((opened, None, Some(error))),
-                            Err(error) => Err(format!("Не удалось восстановить трек: {error}")),
+                            Err(error) => Err(format!("Could not restore the track: {error}")),
                         }
                     });
 
@@ -672,7 +672,7 @@ fn run_control_loop(
                             if restarted_vod {
                                 let _ = evt_tx.send(AudioEvent::Error {
                                     message:
-                                        "Поток не поддерживает перемотку и воспроизводится с начала"
+                                        "The stream cannot seek and plays from the start"
                                             .into(),
                                     recoverable: true,
                                 });
@@ -706,14 +706,14 @@ fn run_control_loop(
                                                     .position_ms
                                                     .store(position, Ordering::Release),
                                                 Err(error) => message.push_str(&format!(
-                                                    " · позиция трека: {error}"
+                                                    " · track position: {error}"
                                                 )),
                                             }
                                         }
                                     }
                                     Err(error) => {
                                         message.push_str(&format!(
-                                            " · прежний выход недоступен: {error}"
+                                            " · previous output unavailable: {error}"
                                         ));
                                     }
                                 }
@@ -1042,7 +1042,7 @@ mod tests {
         let (device_name, sample_rate) = match device {
             Some("USB DAC") => ("USB DAC", 96_000),
             None => ("Default", 48_000),
-            _ => return Err("нет такого устройства".into()),
+            _ => return Err("no such device".into()),
         };
         allocate_output(|_, mut producer| {
             for i in 0..FFT_SIZE {
@@ -1139,7 +1139,7 @@ mod tests {
         assert_eq!(active.device_name, format.device_name);
         assert_eq!(active.mode, format.mode);
         assert_eq!(active.sample_rate, format.sample_rate);
-        assert!(message.contains("нет такого устройства"));
+        assert!(message.contains("no such device"));
 
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
@@ -1165,7 +1165,7 @@ mod tests {
                 |device, mode, shared| {
                     assert_eq!(device, Some("Default"));
                     if mode == OutputMode::Exclusive {
-                        Err("Exclusive недоступен".into())
+                        Err("Exclusive unavailable".into())
                     } else {
                         simulated_output(None, mode, shared)
                     }
@@ -1192,7 +1192,7 @@ mod tests {
         assert_eq!(active.device_name, initial_format.device_name);
         assert_eq!(active.mode, initial_format.mode);
         assert_eq!(active.sample_rate, initial_format.sample_rate);
-        assert!(message.contains("Exclusive недоступен"));
+        assert!(message.contains("Exclusive unavailable"));
         strongest_band(&mut AudioAnalyzer::new(analysis, active.sample_rate));
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
@@ -1251,7 +1251,7 @@ mod tests {
                         meta,
                         |device, mode, shared| {
                             if device.is_none() && !default_available {
-                                return Err("нет системного выхода".into());
+                                return Err("no system output".into());
                             }
                             simulated_output(device, mode, shared)
                         },
@@ -1300,7 +1300,7 @@ mod tests {
                 AudioEvent::TransportChanged(state) if state == playing_state)
             );
             let generation = shared.active_generation.load(Ordering::Acquire);
-            failure_tx.send("DAC отключён".into()).unwrap();
+            failure_tx.send("DAC disconnected".into()).unwrap();
 
             if default_available {
                 let AudioEvent::OutputRecovered {
@@ -1312,7 +1312,7 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!(format.device_name, "Default");
-                assert_eq!(reason, "DAC отключён");
+                assert_eq!(reason, "DAC disconnected");
                 strongest_band(&mut AudioAnalyzer::new(analysis, format.sample_rate));
                 assert_eq!(meta.lock().unwrap().state, playing_state);
                 assert_eq!(shared.paused.load(Ordering::Acquire), !autoplay);
@@ -1322,7 +1322,7 @@ mod tests {
                 else {
                     unreachable!()
                 };
-                assert!(reason.contains("нет системного выхода"));
+                assert!(reason.contains("no system output"));
                 assert!(meta.lock().unwrap().output_format.is_none());
                 assert_eq!(meta.lock().unwrap().state, TransportState::Paused);
                 assert!(shared.paused.load(Ordering::Acquire));

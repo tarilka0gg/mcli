@@ -128,7 +128,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
     terminal.draw(|frame| {
-        frame.render_widget(Paragraph::new("music-cli - Загрузка..."), frame.area());
+        frame.render_widget(Paragraph::new("music-cli - Loading..."), frame.area());
     })?;
 
     let mut app = App::new(paths, compatibility)
@@ -152,7 +152,7 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             match execute!(terminal.backend_mut(), PushKeyboardEnhancementFlags(flags)) {
                 Ok(()) => session.enhanced_keyboard = true,
                 Err(error) => {
-                    app.set_status(format!("Расширенный ввод терминала недоступен: {error}"))
+                    app.set_status(format!("Enhanced terminal input unavailable: {error}"))
                 }
             }
         }

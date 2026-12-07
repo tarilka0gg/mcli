@@ -37,7 +37,7 @@ impl ScSecretStore {
                     if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 =>
                 {
                     return Err(io::Error::other(
-                        "Небезопасные права файла сессии SoundCloud",
+                        "Unsafe permissions on SoundCloud session file",
                     ));
                 }
                 Ok(_) => {}
@@ -54,12 +54,12 @@ impl ScSecretStore {
         let bytes = dpapi(&bytes, false)?;
         serde_json::from_slice(&bytes)
             .map(Some)
-            .map_err(|_| io::Error::other("Повреждён файл сессии SoundCloud"))
+            .map_err(|_| io::Error::other("SoundCloud session file is corrupted"))
     }
 
     pub fn save(&self, session: &StoredScSession) -> io::Result<()> {
         let bytes = serde_json::to_vec(session)
-            .map_err(|_| io::Error::other("Сохранение сессии SoundCloud"))?;
+            .map_err(|_| io::Error::other("Saving SoundCloud session"))?;
         #[cfg(windows)]
         return crate::config::atomic_write(&self.0, &dpapi(&bytes, true)?);
         #[cfg(not(windows))]

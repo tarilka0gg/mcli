@@ -48,7 +48,7 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
                 Line::from(vec![
                     Span::styled("← Esc ", Style::default().fg(Color::Cyan)),
                     Span::styled(
-                        format!("Коллекция: {title}"),
+                        format!("Collection: {title}"),
                         Style::default()
                             .fg(Color::White)
                             .add_modifier(Modifier::BOLD),
@@ -69,7 +69,7 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
 
     if app.sc.is_busy() {
         frame.render_widget(
-            Paragraph::new("Загрузка из SoundCloud…")
+            Paragraph::new("Loading from SoundCloud…")
                 .style(Style::default().fg(Color::Rgb(150, 161, 181))),
             area,
         );
@@ -91,9 +91,9 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
     if app.sc.section == ScSection::Playlists && app.sc.open_playlist.is_none() {
         if app.sc.playlists.is_empty() {
             let msg = if app.sc.account.is_none() {
-                "Введи запрос через / для поиска коллекций SoundCloud или нажми L для входа."
+                "Type / to search SoundCloud collections or press L to sign in."
             } else {
-                "Коллекций пока нет. Нажми F5 для обновления или / для поиска."
+                "No collections yet. Press F5 to refresh or / to search."
             };
             frame.render_widget(
                 Paragraph::new(msg)
@@ -110,7 +110,7 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
             .enumerate()
             .map(|(idx, pl)| {
                 let is_sel = idx == app.sc.selected;
-                let suffix = format!("{} · {} тр.", pl.author, pl.track_count);
+                let suffix = format!("{} · {} tracks", pl.author, pl.track_count);
                 let title_w = area
                     .width
                     .saturating_sub(cells(&suffix).saturating_add(5))
@@ -147,12 +147,12 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
     if tracks.is_empty() {
         let msg = match app.sc.section {
             ScSection::Search => {
-                "Введи запрос или ссылку soundcloud.com через / и нажми Enter (работает без входа)."
+                "Type a query or a soundcloud.com link after / and press Enter (works without sign-in)."
             }
             ScSection::Likes if app.sc.account.is_none() => {
-                "Нажми L, чтобы войти в SoundCloud и открыть лайки."
+                "Press L to sign in to SoundCloud and open your likes."
             }
-            _ => "Список пуст. Нажми F5, чтобы обновить.",
+            _ => "The list is empty. Press F5 to refresh.",
         };
         frame.render_widget(
             Paragraph::new(msg)
@@ -219,21 +219,21 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
 fn account_status_line(app: &App) -> Line<'static> {
     if let Some(user) = &app.sc.account {
         Line::from(vec![
-            Span::styled("Аккаунт: ", Style::default().fg(Color::Rgb(120, 130, 148))),
+            Span::styled("Account: ", Style::default().fg(Color::Rgb(120, 130, 148))),
             Span::styled(user.username.clone(), Style::default().fg(Color::Green)),
             Span::styled(
-                "  · L: аккаунт · F5: обновить",
+                "  · L: account · F5: refresh",
                 Style::default().fg(Color::Rgb(120, 130, 148)),
             ),
         ])
     } else {
         Line::from(vec![
             Span::styled(
-                "Гостевой режим ",
+                "Guest mode ",
                 Style::default().fg(Color::Rgb(255, 160, 90)),
             ),
             Span::styled(
-                "· / поиск и ссылки без входа · L: вход по токену (лайки и коллекции)",
+                "· / search and links without sign-in · L: sign in with token (likes and collections)",
                 Style::default().fg(Color::Rgb(120, 130, 148)),
             ),
         ])
@@ -252,7 +252,7 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
 
     frame.render_widget(Clear, popup);
     let block = Block::default()
-        .title(" SoundCloud — аккаунт ")
+        .title(" SoundCloud — account ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Rgb(255, 130, 50)));
     let inner = block.inner(popup);
@@ -268,7 +268,7 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
             let masked = "*".repeat(input.as_str().chars().count().min(40));
             let lines = vec![
                 Line::from(Span::styled(
-                    "OAuth-токен (cookie oauth_token, скрыт при вводе):",
+                    "OAuth token (oauth_token cookie, hidden while typing):",
                     Style::default().fg(Color::Rgb(150, 161, 181)),
                 )),
                 Line::from(vec![
@@ -284,7 +284,7 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
             ];
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), chunks[0]);
             frame.render_widget(
-                Paragraph::new("Enter: войти · Esc: отмена")
+                Paragraph::new("Enter: sign in · Esc: cancel")
                     .style(Style::default().fg(Color::Rgb(130, 142, 162))),
                 chunks[1],
             );
@@ -294,7 +294,7 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
                 vec![
                     Line::from(vec![
                         Span::styled(
-                            "Пользователь: ",
+                            "User: ",
                             Style::default().fg(Color::Rgb(150, 161, 181)),
                         ),
                         Span::styled(
@@ -305,14 +305,14 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
                         ),
                     ]),
                     Line::from(""),
-                    Line::from("Нажми Enter, чтобы выйти из аккаунта SoundCloud и удалить токен."),
+                    Line::from("Press Enter to sign out of SoundCloud and delete the token."),
                 ]
             } else {
-                vec![Line::from("Вы не вошли в аккаунт.")]
+                vec![Line::from("You are not signed in.")]
             };
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), chunks[0]);
             frame.render_widget(
-                Paragraph::new("Enter: выйти · Esc: закрыть")
+                Paragraph::new("Enter: sign out · Esc: close")
                     .style(Style::default().fg(Color::Rgb(130, 142, 162))),
                 chunks[1],
             );

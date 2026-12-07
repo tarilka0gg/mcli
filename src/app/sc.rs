@@ -204,7 +204,7 @@ impl App {
 
     fn request_sc_likes(&mut self) {
         if self.sc.account.is_none() {
-            self.sc.error = Some("Войди в SoundCloud (L), чтобы открыть лайки".into());
+            self.sc.error = Some("Log in to SoundCloud (L) to open likes".into());
             return;
         }
         let request_id = self.alloc_req();
@@ -216,7 +216,7 @@ impl App {
     fn request_sc_playlists(&mut self) {
         if self.sc.account.is_none() {
             self.sc.error = Some(
-                "Войди в SoundCloud (L) для своих коллекций или введи запрос через / для поиска плейлистов"
+                "Log in to SoundCloud (L) for your playlists, or press / to search playlists"
                     .into(),
             );
             return;
@@ -272,7 +272,7 @@ impl App {
     ) {
         let request_id = self.alloc_req();
         self.sc.pending_resolve = Some((request_id, entry_id, self.queue.revision, intent));
-        self.set_status(format!("SoundCloud: загрузка «{}»…", item.title));
+        self.set_status(format!("SoundCloud: loading '{}'…", item.title));
         let _ = self.sc_req_tx.send(ScRequest::ResolveTrack {
             request_id,
             item: item.clone(),
@@ -287,7 +287,7 @@ impl App {
         } else {
             self.sc.auth_dialog = Some(ScAuthDialog::TokenInput {
                 input: TextField::default(),
-                status: "Вставь значение cookie oauth_token из soundcloud.com и нажми Enter".into(),
+                status: "Paste the oauth_token cookie value from soundcloud.com and press Enter".into(),
             });
         }
     }
@@ -301,7 +301,7 @@ impl App {
         let action = match &mut self.sc.auth_dialog {
             Some(ScAuthDialog::TokenInput { input, status }) => {
                 let token = input.as_str().trim().to_string();
-                *status = "Проверяю токен SoundCloud…".into();
+                *status = "Checking SoundCloud token…".into();
                 Action::SignIn(token)
             }
             Some(ScAuthDialog::AccountMenu) => Action::SignOut,
@@ -342,7 +342,7 @@ impl App {
                     self.sc.likes_loaded = false;
                     self.sc.playlists_loaded = false;
                     self.hitboxes.invalidate();
-                    self.set_status(format!("SoundCloud: вошли как {name}"));
+                    self.set_status(format!("SoundCloud: logged in as {name}"));
                     if self.active_tab == SourceTab::SoundCloud {
                         self.load_sc_section_if_needed();
                     }
@@ -355,7 +355,7 @@ impl App {
                     self.sc.playlists_loaded = false;
                     self.sc.open_playlist = None;
                     self.sc.clamp_selection();
-                    self.set_status("SoundCloud: вышли из аккаунта");
+                    self.set_status("SoundCloud: logged out");
                 }
                 ScResponse::AuthError(message) => {
                     if let Some(ScAuthDialog::TokenInput { status, .. }) = &mut self.sc.auth_dialog

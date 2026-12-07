@@ -37,7 +37,7 @@ impl LiveIcySource {
             .call()
             .map_err(|error| {
                 format!(
-                    "Не удалось подключиться к радио: {}",
+                    "Could not connect to radio: {}",
                     crate::core::diagnostics::redact(&error.to_string())
                 )
             })?;
@@ -143,7 +143,7 @@ impl LiveIcySource {
                 shared_bg.eof.store(true, Ordering::Release);
                 shared_bg.cv.notify_all();
             })
-            .map_err(|e| format!("Не удалось запустить поток радио: {e}"))?;
+            .map_err(|e| format!("Could not start radio stream: {e}"))?;
 
         Ok(Self { shared, mime_hint })
     }

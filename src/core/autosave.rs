@@ -72,7 +72,7 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
                         let _ = events.send(SaveEvent::Saved(path));
                     }
                     Ok(SaveOutcome::AlreadyPresent(_)) => {}
-                    Err(err) => status(format!("Не сохранено «{}»: {err}", item.title)),
+                    Err(err) => status(format!("Not saved '{}': {err}", item.title)),
                 }
             }
             SaveJob::SyncSc { root } => {
@@ -105,7 +105,7 @@ fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<Save
     let base = root.join(SC_FOLDER);
     let mut tally = Tally::default();
 
-    status("SoundCloud: загружаю лайки…".into());
+    status("SoundCloud: loading likes…".into());
     match api.likes_all() {
         Ok(likes) => save_all(api, &likes, base.join("Likes"), "Likes", &mut tally, events),
         Err(err) => {
@@ -114,7 +114,7 @@ fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<Save
         }
     }
 
-    status("SoundCloud: загружаю коллекции…".into());
+    status("SoundCloud: loading playlists…".into());
     match api.user_playlists() {
         Ok(playlists) => {
             for playlist in playlists {
@@ -136,7 +136,7 @@ fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<Save
     }
 
     status(format!(
-        "SoundCloud синхронизирован: новых {}, уже было {}, ошибок {}",
+        "SoundCloud synced: {} new, {} existing, {} errors",
         tally.saved, tally.present, tally.failed
     ));
 }

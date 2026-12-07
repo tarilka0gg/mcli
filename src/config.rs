@@ -228,7 +228,7 @@ pub fn load_config() -> (AppConfig, Option<String>) {
         Ok(config) => (config, None),
         Err(error) => (
             AppConfig::default(),
-            Some(format!("Не удалось прочитать настройки: {error}")),
+            Some(format!("Could not read settings: {error}")),
         ),
     }
 }
@@ -236,7 +236,7 @@ pub fn load_config() -> (AppConfig, Option<String>) {
 fn read_config(path: &Path) -> io::Result<AppConfig> {
     match fs::read(path) {
         Ok(raw) => serde_json::from_slice(&raw).map_err(|error| {
-            io::Error::other(format!("некорректный JSON, строка {}", error.line()))
+            io::Error::other(format!("invalid JSON, line {}", error.line()))
         }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(AppConfig::default()),
         Err(err) => Err(err),
@@ -377,14 +377,14 @@ fn resolve_startup_library_at(
         {
             if !is_supported_audio(&file) {
                 return StartupLibrary::NeedsPicker(Some(format!(
-                    "Неподдерживаемый аудиофайл: {}",
+                    "Unsupported audio file: {}",
                     path.display()
                 )));
             }
             return match fs::File::open(&file) {
                 Ok(_) => StartupLibrary::SingleFile(file),
                 Err(error) => StartupLibrary::NeedsPicker(Some(format!(
-                    "Файл недоступен: {} ({error})",
+                    "File unavailable: {} ({error})",
                     path.display()
                 ))),
             };
@@ -430,7 +430,7 @@ pub fn normalize_roots(paths: &[impl AsRef<Path>]) -> Result<Vec<PathBuf>, Strin
         let path = path.as_ref();
         let (root, identity) = identify_path(path)
             .and_then(|(root, identity)| fs::read_dir(&root).map(|_| (root, identity)))
-            .map_err(|error| format!("Папка недоступна: {} ({error})", path.display()))?;
+            .map_err(|error| format!("Folder unavailable: {} ({error})", path.display()))?;
         if seen.insert(identity) {
             roots.push(root);
         }
@@ -453,13 +453,13 @@ fn identify_path(path: &Path) -> io::Result<(PathBuf, PathBuf)> {
 pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        out.push((format!("текущая папка ({})", cwd.display()), cwd));
+        out.push((format!("current folder ({})", cwd.display()), cwd));
     }
     #[cfg(windows)]
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let music = PathBuf::from(profile).join("Music");
         if music.is_dir() && !out.iter().any(|(_, p)| p == &music) {
-            out.push((format!("Музыка ({})", music.display()), music));
+            out.push((format!("Music ({})", music.display()), music));
         }
     }
     #[cfg(not(windows))]
@@ -469,7 +469,7 @@ pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
         {
             let music = PathBuf::from(xdg_music);
             if music.is_dir() && !out.iter().any(|(_, p)| p == &music) {
-                out.push((format!("Музыка ({})", music.display()), music));
+                out.push((format!("Music ({})", music.display()), music));
             }
         }
         if let Ok(home) = std::env::var("HOME")
@@ -478,7 +478,7 @@ pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
             for sub in ["Music", "Музыка"] {
                 let music = PathBuf::from(&home).join(sub);
                 if music.is_dir() && !out.iter().any(|(_, p)| p == &music) {
-                    out.push((format!("Музыка ({})", music.display()), music));
+                    out.push((format!("Music ({})", music.display()), music));
                 }
             }
         }

@@ -72,14 +72,14 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
 
 fn summary(total: usize, counts: Counts) -> String {
     format!(
-        "Всего {total}  ·  Локально {}  ·  Пропуски {}",
+        "Total {total}  ·  Local {}  ·  Skipped {}",
         counts.local, counts.missed
     )
 }
 
 fn original_label(entry: &ImportedEntry) -> String {
     let title = if entry.original.title.is_empty() {
-        "Без названия"
+        "Untitled"
     } else {
         &entry.original.title
     };
@@ -94,12 +94,12 @@ fn original_label(entry: &ImportedEntry) -> String {
 fn resolution(entry: &ImportedEntry) -> (&str, Color, String) {
     match &entry.resolution {
         Resolution::Local(path) => (
-            "Локально",
+            "Local",
             Color::Green,
             redact(&crate::core::library::index::path_label(path)),
         ),
-        Resolution::YouTube(_) => ("Пропуск", Color::Yellow, "YouTube Music".into()),
-        Resolution::Missed(reason) => ("Пропуск", Color::Yellow, redact(reason)),
+        Resolution::YouTube(_) => ("Skipped", Color::Yellow, "YouTube Music".into()),
+        Resolution::Missed(reason) => ("Skipped", Color::Yellow, redact(reason)),
     }
 }
 
@@ -170,10 +170,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     };
     frame.render_widget(Clear, popup);
     let title = match screen {
-        Screen::Browse => " Плейлисты ",
-        Screen::Input => " Импорт плейлиста ",
-        Screen::Progress => " Импорт плейлиста ",
-        Screen::Details(_) => " Результаты импорта ",
+        Screen::Browse => " Playlists ",
+        Screen::Input => " Import playlist ",
+        Screen::Progress => " Import playlist ",
+        Screen::Details(_) => " Import results ",
     };
     let block = Block::default()
         .borders(Borders::ALL)
@@ -193,14 +193,14 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                     frame,
                     body,
                     state.message.as_deref().unwrap_or(
-                        "Здесь появятся импортированные плейлисты. Для первого импорта нажми I.",
+                        "Imported playlists will appear here. Press I to import your first one.",
                     ),
                     dim,
                 );
             }
             for (index, area, style) in rows(state.selection, playlists.len(), body) {
                 let item = &playlists[index];
-                let text = format!("{}  ·  {} тр.", redact(&item.name), item.entries.len());
+                let text = format!("{}  ·  {} tracks", redact(&item.name), item.entries.len());
                 frame.render_widget(Paragraph::new(text).style(style), area);
                 hitboxes.register(
                     area,
@@ -214,7 +214,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "I Импорт",
+                "I Import",
                 Action::Import,
             );
             add_button(
@@ -222,7 +222,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "Esc Закрыть",
+                "Esc Close",
                 Action::Back,
             );
         }
@@ -236,7 +236,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             message(
                 frame,
                 hint,
-                "Вставь ссылку Spotify или путь к M3U, M3U8, CSV, TXT или JSON.",
+                "Paste a Spotify link or a path to M3U, M3U8, CSV, TXT or JSON.",
                 dim,
             );
             let (before, after) = state.input.visible_parts(input.width.saturating_sub(2));
@@ -257,7 +257,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "Enter Импорт",
+                "Enter Import",
                 Action::Submit,
             );
             add_button(
@@ -265,7 +265,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "Esc Назад",
+                "Esc Back",
                 Action::Back,
             );
         }
@@ -275,9 +275,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             if let Some(job) = &state.job {
                 let progress = job.progress.lock().unwrap().clone();
                 let text = if state.cancelling {
-                    "Отмена импорта…".into()
+                    "Cancelling import…".into()
                 } else if progress.total == 0 {
-                    "Читаю список треков…".into()
+                    "Reading track list…".into()
                 } else {
                     format!(
                         "{}  ·  {}/{}",
@@ -301,7 +301,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "Esc Отменить",
+                "Esc Cancel",
                 Action::Back,
             );
             add_button(
@@ -309,7 +309,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "F7 Свернуть",
+                "F7 Minimize",
                 Action::Toggle,
             );
         }
@@ -357,7 +357,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 let album = if entry.original.album.is_empty() {
                     String::new()
                 } else {
-                    format!("  ·  Альбом {}", redact(&entry.original.album))
+                    format!("  ·  Album {}", redact(&entry.original.album))
                 };
                 let text = format!(
                     "{}/{}  ·  {label} · {detail}{album}",
@@ -376,7 +376,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "F5 Играть все",
+                "F5 Play all",
                 Action::PlayAll,
             );
             add_button(
@@ -384,7 +384,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 hitboxes,
                 footer,
                 &mut button,
-                "Esc Назад",
+                "Esc Back",
                 Action::Back,
             );
             message(
@@ -395,7 +395,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                     footer.width.saturating_sub(button),
                     1,
                 ),
-                "Enter играть с выбранного",
+                "Enter play from selected",
                 dim,
             );
         }

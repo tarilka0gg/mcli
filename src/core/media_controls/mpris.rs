@@ -24,7 +24,7 @@ pub(super) fn start(shared: Arc<Shared>, events: Events) -> std::io::Result<Join
                     Ok(())
                 }));
             if let Err(error) = result {
-                events.diagnostic(format!("MPRIS недоступен: {error}"));
+                events.diagnostic(format!("MPRIS unavailable: {error}"));
             }
         })
 }
@@ -43,7 +43,7 @@ async fn serve(shared: &Arc<Shared>, events: &Events) -> Result<()> {
     let connection = futures_lite::future::race(builder.build(), async {
         async_io::Timer::after(Duration::from_secs(3)).await;
         Err(zbus::Error::Failure(
-            "истекло время подключения к шине D-Bus".into(),
+            "timed out connecting to the D-Bus session".into(),
         ))
     })
     .await?;

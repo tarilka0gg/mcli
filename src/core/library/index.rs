@@ -4,8 +4,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub const NO_ALBUM: &str = "Без альбома";
-pub const UNKNOWN_ARTIST: &str = "Неизвестный артист";
+pub const NO_ALBUM: &str = "No album";
+pub const UNKNOWN_ARTIST: &str = "Unknown artist";
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct AlbumKey {

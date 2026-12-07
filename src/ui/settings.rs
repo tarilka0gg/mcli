@@ -113,13 +113,13 @@ impl Row {
         let marker = if focused { "> " } else { "  " };
         let mut tags = String::new();
         if self.active {
-            tags.push_str("[активно] ");
+            tags.push_str("[active] ");
         }
         if self.selected {
-            tags.push_str("[выбрано] ");
+            tags.push_str("[selected] ");
         }
         if self.pending {
-            tags.push_str("[ожидание] ");
+            tags.push_str("[pending] ");
         }
         format!("{marker}{tags}{}", self.text)
     }
@@ -204,9 +204,9 @@ impl SettingsState {
 }
 
 fn rows(app: &App) -> Vec<Row> {
-    let mut rows = vec![Row::section("Библиотека")];
+    let mut rows = vec![Row::section("Library")];
     if app.roots.is_empty() {
-        rows.push(Row::info("roots", "Папка не выбрана"));
+        rows.push(Row::info("roots", "No folder selected"));
     }
     for root in &app.roots {
         rows.push(Row::new(
@@ -216,19 +216,19 @@ fn rows(app: &App) -> Vec<Row> {
     }
     rows.push(Row::action(
         SettingsAction::LibraryFolder,
-        "Выбрать папку [C]",
+        "Choose folder [C]",
     ));
 
-    rows.push(Row::section("Аудиовывод"));
+    rows.push(Row::section("Audio output"));
     let actual = app.snapshot.output_format.as_ref();
     let using_default = app.active_device_selection().is_none();
     let default_label = if using_default {
         actual.map_or_else(
-            || "Системный выход".into(),
-            |out| format!("Системный выход · {}", out.device_name),
+            || "System output".into(),
+            |out| format!("System output · {}", out.device_name),
         )
     } else {
-        "Системный выход".into()
+        "System output".into()
     };
     for device in std::iter::once(None).chain(app.audio_devices.iter().cloned().map(Some)) {
         let name = device.clone().unwrap_or_else(|| default_label.clone());
@@ -265,30 +265,30 @@ fn rows(app: &App) -> Vec<Row> {
     rows.push(Row::action(
         SettingsAction::AutoSave,
         format!(
-            "Сохранять проигранные треки · {}",
+            "Save played tracks · {}",
             enabled_label(app.config.auto_save_played)
         ),
     ));
 
     let eq = app.config.equalizer;
-    rows.push(Row::section("Эквалайзер"));
+    rows.push(Row::section("Equalizer"));
     rows.push(Row::action(
         SettingsAction::EqToggle,
-        format!("Эквалайзер · {}", enabled_label(eq.enabled)),
+        format!("Equalizer · {}", enabled_label(eq.enabled)),
     ));
     rows.push(Row::action(
         SettingsAction::EqPreset,
-        format!("Пресет · {} [← →]", eq.preset.label()),
+        format!("Preset · {} [← →]", eq.preset.label()),
     ));
     for (band, (label, gain)) in BAND_LABELS.into_iter().zip(eq.gains()).enumerate() {
         rows.push(Row::action(
             SettingsAction::EqBand(band),
-            format!("{label} · {gain:+.1} дБ [← →]"),
+            format!("{label} · {gain:+.1} dB [← →]"),
         ));
     }
-    rows.push(Row::action(SettingsAction::EqReset, "Сбросить на Flat"));
+    rows.push(Row::action(SettingsAction::EqReset, "Reset to Flat"));
 
-    rows.push(Row::section("Фоновое управление"));
+    rows.push(Row::section("Background control"));
     rows.push(Row::action(
         SettingsAction::DiscordToggle,
         format!(
@@ -299,26 +299,26 @@ fn rows(app: &App) -> Vec<Row> {
     rows.push(Row::action(
         SettingsAction::DiscordClientId,
         if valid_client_id(&app.config.discord_rpc_client_id) {
-            "Discord Application ID · задан"
+            "Discord Application ID · set"
         } else {
-            "Discord Application ID · указать"
+            "Discord Application ID · set up"
         },
     ));
     #[cfg(target_os = "linux")]
     rows.push(Row::info(
         "mpris",
-        "В Linux медиаклавиши назначаются в системе (MPRIS)",
+        "On Linux, media keys are bound by the system (MPRIS)",
     ));
     if cfg!(target_os = "macos") {
         rows.push(Row::info(
             "terminal_media_keys",
-            "Медиаклавиши доступны в терминалах, которые передают их плееру",
+            "Media keys work in terminals that pass them to the player",
         ));
     } else {
         let hotkey_label = if cfg!(windows) {
-            "Глобальные комбинации"
+            "Global hotkeys"
         } else {
-            "Глобальные комбинации (Windows)"
+            "Global hotkeys (Windows)"
         };
         rows.push(Row::action(
             SettingsAction::GlobalHotkeys,
@@ -338,12 +338,12 @@ fn rows(app: &App) -> Vec<Row> {
     {
         rows.push(Row::action(
             SettingsAction::TrayEnabled,
-            format!("Значок в трее · {}", enabled_label(app.config.tray_enabled)),
+            format!("Tray icon · {}", enabled_label(app.config.tray_enabled)),
         ));
         if app.config.tray_enabled {
             rows.push(Row::action(
                 SettingsAction::TrayVisibility,
-                "Свернуть в трей [F8, классическая консоль]",
+                "Minimize to tray [F8, classic console]",
             ));
         }
     }
@@ -351,29 +351,29 @@ fn rows(app: &App) -> Vec<Row> {
         rows.push(Row::new(RowId::BackgroundDiagnostic(index), message));
     }
 
-    rows.push(Row::section("Интерфейс"));
+    rows.push(Row::section("Interface"));
     rows.extend([
         Row::action(
             SettingsAction::PlayerView,
-            format!("Вид · {}", app.view_mode.label()),
+            format!("View · {}", app.view_mode.label()),
         ),
         Row::action(
             SettingsAction::Visualizer,
-            format!("Визуализатор · {}", app.config.visualizer_mode.label()),
+            format!("Visualizer · {}", app.config.visualizer_mode.label()),
         ),
         Row::action(
             SettingsAction::CoverMode,
-            format!("Обложка · {}", app.config.cover_mode.label()),
+            format!("Cover · {}", app.config.cover_mode.label()),
         ),
         Row::action(
             SettingsAction::GlyphMode,
-            format!("Палитра · {}", app.config.glyph_palette.display_name()),
+            format!("Palette · {}", app.config.glyph_palette.display_name()),
         ),
         Row::action(
             SettingsAction::Icons,
             match app.config.icon_set {
-                IconSet::Unicode => "Значки · Unicode [A]",
-                IconSet::Ascii => "Значки · ASCII [A]",
+                IconSet::Unicode => "Icons · Unicode [A]",
+                IconSet::Ascii => "Icons · ASCII [A]",
             },
         ),
     ]);
@@ -381,7 +381,7 @@ fn rows(app: &App) -> Vec<Row> {
         "graphics",
         app.hd_fallback().unwrap_or_else(|| {
             if app.compatibility_mode() {
-                "Графика · режим совместимости (ASCII)".to_owned()
+                "Graphics · compatibility mode (ASCII)".to_owned()
             } else {
                 app.graphics.caps().description()
             }
@@ -392,7 +392,7 @@ fn rows(app: &App) -> Vec<Row> {
 }
 
 fn enabled_label(enabled: bool) -> &'static str {
-    if enabled { "вкл" } else { "выкл" }
+    if enabled { "on" } else { "off" }
 }
 
 pub fn move_focus(app: &mut App, delta: isize, wrap: bool) {
@@ -532,22 +532,22 @@ pub fn draw_settings_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     let rows = rows(app);
     let block = Block::bordered()
-        .title(" Настройки ")
+        .title(" Settings ")
         .border_style(Style::default().fg(Color::Rgb(115, 135, 160)));
     let viewport = block.inner(popup);
     if let Some(edit) = app.settings.edit.as_ref() {
         let (before, after) = edit.input.visible_parts(viewport.width);
         let (title, hint) = match edit.action {
-            SettingsAction::Hotkey(action) => (action.label(), "Пример Ctrl+Alt+Space"),
+            SettingsAction::Hotkey(action) => (action.label(), "Example: Ctrl+Alt+Space"),
             _ => (
                 "Discord Application ID",
-                "ID из Discord Developer Portal · пусто для сброса",
+                "ID from Discord Developer Portal · empty to reset",
             ),
         };
         let mut lines = vec![
             title.to_owned(),
             format!("{before}▌{after}"),
-            format!("{hint} · Enter сохранить · Esc отменить"),
+            format!("{hint} · Enter save · Esc cancel"),
         ];
         if let Some(error) = &edit.error {
             lines.push(error.clone());

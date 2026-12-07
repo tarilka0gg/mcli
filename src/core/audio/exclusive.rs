@@ -84,7 +84,7 @@ impl ExclusiveOutput {
                         }
                     }
                     let wave_fmt = chosen.ok_or_else(|| {
-                        "Устройство не поддерживает WASAPI Exclusive (или занято)".to_string()
+                        "Device does not support WASAPI Exclusive (or is busy)".to_string()
                     })?;
 
                     let sample_rate = wave_fmt.get_samplespersec();
@@ -100,7 +100,7 @@ impl ExclusiveOutput {
                     let mode = StreamMode::EventsExclusive { period_hns: period };
                     audio_client
                         .initialize_client(&wave_fmt, Direction::Render, mode, None)
-                        .map_err(|e| format!("Exclusive занят или недоступен: {e}"))?;
+                        .map_err(|e| format!("Exclusive is busy or unavailable: {e}"))?;
 
                     let h_event = audio_client
                         .set_get_eventhandle()
@@ -179,7 +179,7 @@ impl ExclusiveOutput {
                         {
                             Ok(current) if current == *endpoint => {}
                             Ok(_) => {
-                                let _ = error_tx.try_send("Системный аудиовыход изменился".into());
+                                let _ = error_tx.try_send("System audio output changed".into());
                                 break;
                             }
                             Err(error) => {
@@ -245,7 +245,7 @@ impl ExclusiveOutput {
 
                 let _ = audio_client.stop_stream();
             })
-            .map_err(|e| format!("Не удалось запустить поток WASAPI Exclusive: {e}"))?;
+            .map_err(|e| format!("Could not start WASAPI Exclusive stream: {e}"))?;
 
         match init_rx.recv() {
             Ok(Ok(info)) => Ok(Self {
@@ -260,7 +260,7 @@ impl ExclusiveOutput {
             }
             Err(_) => {
                 let _ = handle.join();
-                Err("Поток WASAPI Exclusive завершился неожиданно".to_string())
+                Err("WASAPI Exclusive stream ended unexpectedly".to_string())
             }
         }
     }
@@ -295,7 +295,7 @@ fn find_wasapi_device(name: Option<&str>) -> Result<wasapi::Device, String> {
         return (0..count)
             .filter_map(|index| collection.get_device_at_index(index).ok())
             .find(|dev| dev.get_friendlyname().ok().as_deref() == Some(target))
-            .ok_or_else(|| format!("Аудиоустройство «{target}» не найдено"));
+            .ok_or_else(|| format!("Audio device '{target}' not found"));
     }
     enumerator
         .get_default_device(Direction::Render)

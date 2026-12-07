@@ -153,7 +153,7 @@ impl App {
                     explicit_paths: !cli_paths.is_empty(),
                 });
             })
-            .map_err(|error| format!("Не удалось проверить папки: {error}"))?;
+            .map_err(|error| format!("Could not check folders: {error}"))?;
         let (audio, analysis_cons, out_rate) = AudioEngine::start(
             config.volume,
             config.audio_device.clone(),
@@ -322,7 +322,7 @@ impl App {
                 self.config_save_error = None;
             }
             Err(error) => {
-                self.config_save_error = Some(format!("Не удалось сохранить настройки: {error}"));
+                self.config_save_error = Some(format!("Could not save settings: {error}"));
             }
         }
     }
@@ -456,7 +456,7 @@ impl App {
                     self.analyzer = AudioAnalyzer::new(analysis, format.sample_rate);
                     self.snapshot.output_format = Some(format.clone());
                     self.set_status(format!(
-                        "{reason} · системный выход: {} ({:?})",
+                        "{reason} · system output: {} ({:?})",
                         format.device_name, format.mode
                     ));
                     self.refresh_prime_after_output_change();
@@ -641,7 +641,7 @@ impl App {
             return None;
         }
         if self.compatibility_mode() {
-            Some("HD > ASCII: режим совместимости".into())
+            Some("HD > ASCII: compatibility mode".into())
         } else if self.graphics.caps().effective(GlyphPalette::Pixel) == GlyphPalette::HalfBlock {
             Some(format!(
                 "HD > Pixel: {}",
@@ -707,7 +707,7 @@ impl App {
             .current_track()
             .filter(|track| matches!(track.source, TrackSource::Local(_)));
         let Some(track) = selected.or(current) else {
-            self.set_status("Выбери локальный трек");
+            self.set_status("Select a local track");
             return;
         };
         let TrackSource::Local(path) = &track.source else {
@@ -796,7 +796,7 @@ impl App {
         self.close_folder_picker();
         self.close_settings();
         self.start_library_scan();
-        self.set_status(format!("Папка библиотеки: {}", self.roots[0].display()));
+        self.set_status(format!("Library folder: {}", self.roots[0].display()));
     }
 
     pub fn search_field(&self) -> &TextField {
@@ -875,7 +875,7 @@ impl App {
             .send(crate::core::autosave::SaveJob::SyncSc { root })
             .is_ok()
         {
-            self.set_status("SoundCloud: синхронизация лайков и коллекций…");
+            self.set_status("SoundCloud: syncing likes and collections…");
         }
     }
 
@@ -931,7 +931,7 @@ impl App {
 
     fn request_device(&mut self, device: Option<String>, mode: OutputMode, mode_only: bool) {
         if self.pending_device.is_some() {
-            self.set_status("Дождись завершения смены аудиовыхода");
+            self.set_status("Wait for the audio output change to finish");
             return;
         }
         let request_id = self.alloc_req();
@@ -940,7 +940,7 @@ impl App {
             device_name: device.clone(),
             mode,
         }) {
-            self.set_status(format!("Не удалось запросить смену аудиовыхода: {error}"));
+            self.set_status(format!("Could not request an audio output change: {error}"));
             return;
         }
         self.pending_device = Some(PendingDevice {
@@ -950,7 +950,7 @@ impl App {
             #[cfg(windows)]
             mode,
         });
-        self.set_status("Переключаю аудиовыход…");
+        self.set_status("Switching audio output…");
     }
 
     fn finish_device_switch(
@@ -978,7 +978,7 @@ impl App {
             if format.is_none() {
                 self.show_output_unavailable(&message);
             } else {
-                self.set_status(format!("Ошибка смены аудиовыхода: {message}"));
+                self.set_status(format!("Audio output change failed: {message}"));
             }
         } else if let Some(format) = format {
             // None continues to follow the system default on the next launch.
@@ -986,7 +986,7 @@ impl App {
             self.config.output_mode = format.mode;
             self.persist_config();
             self.set_status(format!(
-                "Вывод: {} · {:?} · {} Гц",
+                "Output: {} · {:?} · {} Hz",
                 format.device_name, format.mode, format.sample_rate
             ));
             self.refresh_prime_after_output_change();
@@ -996,7 +996,7 @@ impl App {
     fn show_output_unavailable(&mut self, reason: &str) {
         self.snapshot.output_format = None;
         self.audio_output_error = Some(redact(&format!(
-            "Нет аудиовыхода. Подключи устройство и выбери выход в O · {reason}"
+            "No audio output. Connect a device and pick an output in O · {reason}"
         )));
     }
 
@@ -1042,7 +1042,7 @@ impl App {
             self.config.equalizer = settings;
             self.persist_config();
         } else {
-            self.set_status("Не удалось применить эквалайзер");
+            self.set_status("Could not apply the equalizer");
         }
     }
 
@@ -1062,7 +1062,7 @@ impl App {
     pub fn set_discord_client_id(&mut self, input: &str) -> Result<(), &'static str> {
         let id = input.trim();
         if !id.is_empty() && !crate::core::discord_rpc::valid_client_id(id) {
-            return Err("Application ID должен состоять из цифр");
+            return Err("Application ID must be digits only");
         }
         self.config.discord_rpc_client_id = id.to_owned();
         self.refresh_discord();
@@ -1252,7 +1252,7 @@ mod tests {
                 request_id,
                 active: Some(actual),
                 analysis: None,
-                message: "устройство занято".into(),
+                message: "device busy".into(),
             })
             .unwrap();
         app.tick(0.03);
@@ -1267,7 +1267,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .0
-                .contains("устройство занято")
+                .contains("device busy")
         );
     }
 

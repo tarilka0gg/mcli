@@ -31,7 +31,7 @@ impl SharedOutput {
         shared: Arc<OutputSharedState>,
     ) -> Result<Self, String> {
         if let Some(name) = name.filter(|name| *name != DEVICE_NAME) {
-            return Err(format!("Аудиоустройство «{name}» не найдено"));
+            return Err(format!("Audio device '{name}' not found"));
         }
 
         let child = Command::new("pacat")
@@ -49,7 +49,7 @@ impl SharedOutput {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| {
-                format!("Не удалось запустить pacat: {error}. Установи пакет pulseaudio.")
+                format!("Could not start pacat: {error}. Install the pulseaudio package.")
             })?;
         let (error_tx, errors) = bounded(1);
         let mut output = Self {
@@ -67,7 +67,7 @@ impl SharedOutput {
             .child
             .stdin
             .take()
-            .ok_or("Не удалось открыть stdin pacat")?;
+            .ok_or("Could not open pacat stdin")?;
         let mut callback = CallbackState {
             cons,
             analysis_prod,
@@ -93,13 +93,13 @@ impl SharedOutput {
                         }
                         if let Err(error) = stdin.write_all(&bytes) {
                             let _ = error_tx.try_send(format!(
-                                "Поток PulseAudio прерван: {error}. Проверь pulseaudio --start."
+                                "PulseAudio stream interrupted: {error}. Check pulseaudio --start."
                             ));
                             break;
                         }
                     }
                 })
-                .map_err(|error| format!("Не удалось запустить аудиопоток: {error}"))?,
+                .map_err(|error| format!("Could not start audio stream: {error}"))?,
         );
         Ok(output)
     }

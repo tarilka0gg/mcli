@@ -110,7 +110,7 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                 let cleaned = token.trim().trim_start_matches("OAuth ").trim().to_string();
                 if cleaned.is_empty() {
                     let _ = res_tx.send(ScResponse::AuthError(
-                        "Вставь OAuth-токен SoundCloud (из cookie oauth_token)".into(),
+                        "Paste the SoundCloud OAuth token (from the oauth_token cookie)".into(),
                     ));
                     continue;
                 }

@@ -191,9 +191,9 @@ impl TrackDecoder {
         let format = probe_audio(&hint, media_src)
             .map_err(|error| DecodeError::from_symphonia(error, |e| {
                 if !seekable && matches!(codec_fallback.as_str(), "M4A" | "MP4") {
-                    format!("Для этого файла {codec_fallback} нужна перемотка. Сервер не поддерживает HTTP Range: {e}")
+                    format!("This file ({codec_fallback}) needs seeking. The server does not support HTTP Range: {e}")
                 } else {
-                    format!("Формат не поддерживается: {e}")
+                    format!("Unsupported format: {e}")
                 }
             }))?;
 
@@ -205,14 +205,14 @@ impl TrackDecoder {
                     .iter()
                     .find(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
             })
-            .ok_or_else(|| DecodeError::Format("Аудиодорожка не найдена".into()))?;
+            .ok_or_else(|| DecodeError::Format("Audio track not found".into()))?;
 
         let sym_track_id = track.id;
         let params = track
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
-            .ok_or_else(|| DecodeError::Format("Нет аудио-параметров кодека".into()))?
+            .ok_or_else(|| DecodeError::Format("No codec audio parameters".into()))?
             .clone();
 
         let src_rate = params.sample_rate.unwrap_or(44_100);
@@ -235,7 +235,7 @@ impl TrackDecoder {
         let registry = build_codec_registry();
         let decoder = registry
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
-            .map_err(|e| DecodeError::Format(format!("Не удалось создать декодер: {e}")))?;
+            .map_err(|e| DecodeError::Format(format!("Could not create decoder: {e}")))?;
 
         let out_ch = (out_channels as usize).clamp(1, MAX_CHANNELS);
 
@@ -253,7 +253,7 @@ impl TrackDecoder {
             let ratio = out_rate as f64 / src_rate as f64;
             let r =
                 Async::<f32>::new_sinc(ratio, 1.0, &sinc_params, chunk, out_ch, FixedAsync::Input)
-                    .map_err(|e| format!("Ошибка создания ресемплера: {e}"))?;
+                    .map_err(|e| format!("Resampler creation error: {e}"))?;
             let in_b = vec![vec![0.0f32; chunk]; out_ch];
             let out_frames_max = r.output_frames_max();
             let out_b = vec![vec![0.0f32; out_frames_max]; out_ch];
@@ -321,14 +321,14 @@ impl TrackDecoder {
         let secs = (clamped_ms / 1000) as i64;
         let nanos = ((clamped_ms % 1000) * 1_000_000) as u32;
         let target_time = Time::try_new(secs, nanos)
-            .ok_or_else(|| "Некорректная позиция перемотки".to_string())?;
+            .ok_or_else(|| "Invalid seek position".to_string())?;
         // Symphonia 0.6.1 can retain the previous FLAC frame header when a seek
         // lands on a frame boundary. Start local FLAC seeks with a fresh parser.
         let mut fresh_format = if let Some(path) = &self.local_flac_path {
             let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
             let mut hint = Hint::new();
             hint.with_extension("flac");
-            Some(probe_audio(&hint, Box::new(file)).map_err(|e| format!("Ошибка перемотки: {e}"))?)
+            Some(probe_audio(&hint, Box::new(file)).map_err(|e| format!("Seek error: {e}"))?)
         } else {
             None
         };
@@ -342,7 +342,7 @@ impl TrackDecoder {
                     track_id: Some(self.sym_track_id),
                 },
             )
-            .map_err(|e| DecodeError::from_symphonia(e, |e| format!("Ошибка перемотки: {e}")))?;
+            .map_err(|e| DecodeError::from_symphonia(e, |e| format!("Seek error: {e}")))?;
         if let Some(format) = fresh_format {
             self.format = format;
         }
@@ -434,7 +434,7 @@ impl TrackDecoder {
                 }
                 Err(e) => {
                     return Err(DecodeError::from_symphonia(e, |e| {
-                        format!("Ошибка чтения пакета: {e}")
+                        format!("Packet read error: {e}")
                     }));
                 }
             };
@@ -446,7 +446,7 @@ impl TrackDecoder {
             let decoded = match self.decoder.decode(&packet) {
                 Ok(d) => d,
                 Err(SymError::DecodeError(_)) => continue,
-                Err(e) => return Err(DecodeError::Format(format!("Ошибка декодирования: {e}"))),
+                Err(e) => return Err(DecodeError::Format(format!("Decode error: {e}"))),
             };
 
             let spec = decoded.spec();

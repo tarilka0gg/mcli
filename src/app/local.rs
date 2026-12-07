@@ -30,10 +30,10 @@ impl LocalView {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Tracks => "все треки",
-            Self::Albums => "Альбомы",
-            Self::Artists => "Исполнители",
-            Self::Folders => "плейлисты",
+            Self::Tracks => "All tracks",
+            Self::Albums => "Albums",
+            Self::Artists => "Artists",
+            Self::Folders => "Playlists",
         }
     }
 
@@ -232,7 +232,7 @@ impl App {
                 self.scan_cancel.clone(),
             ) {
                 self.scanning = false;
-                self.set_status(format!("Не удалось запустить сканирование ({error})"));
+                self.set_status(format!("Could not start the scan ({error})"));
             }
         }
     }
@@ -275,7 +275,7 @@ impl App {
                 }
                 if errors > 0 {
                     self.set_status(format!(
-                        "Сканирование завершено: {} треков ({errors} пропущено)",
+                        "Scan finished: {} tracks ({errors} skipped)",
                         self.scanned_count
                     ));
                 }
@@ -371,9 +371,9 @@ impl App {
         let album_row = |key: &AlbumKey, count: usize| {
             let album = &index.albums[key];
             let label = if album.artist.is_empty() {
-                format!("{} · {count} тр.", album.title)
+                format!("{} · {count} tracks", album.title)
             } else {
-                format!("{} — {} · {count} тр.", album.title, album.artist)
+                format!("{} — {} · {count} tracks", album.title, album.artist)
             };
             LocalRow::open(LocalLocation::Album(key.clone()), label)
         };
@@ -580,7 +580,7 @@ impl App {
             match playlists::import(path) {
                 Ok(entries) => self.local.imported = entries,
                 Err(error) => {
-                    self.set_status(format!("Не удалось открыть плейлист ({error})"));
+                    self.set_status(format!("Could not open the playlist ({error})"));
                     return;
                 }
             }
@@ -632,7 +632,7 @@ impl App {
             matches!(&self.tracks_by_id[id].source, TrackSource::Local(path) if regular_file(path))
         });
         if queue.is_empty() {
-            self.set_status("В папке нет треков");
+            self.set_status("No tracks in this folder");
         } else {
             self.start_local_queue(queue, 0, true);
         }

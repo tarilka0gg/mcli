@@ -242,7 +242,7 @@ mod hands_tests {
                 let label: String = (button.left()..button.right())
                     .map(|x| off[(x, button.y)].symbol())
                     .collect();
-                assert_eq!(label, "h:руки");
+                assert_eq!(label, "h:hands");
                 handle_event(
                     &mut app,
                     Event::Mouse(MouseEvent {
@@ -445,12 +445,12 @@ fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![],
-        LyricsState::Loading { .. } => vec![Line::from(Span::styled("поиск текста...", dim_near))],
+        LyricsState::Loading { .. } => vec![Line::from(Span::styled("searching for lyrics...", dim_near))],
         LyricsState::Instrumental => vec![Line::from(Span::styled(
-            "♪ инструментальная композиция",
+            "♪ instrumental",
             dim_near,
         ))],
-        LyricsState::Unavailable => vec![Line::from(Span::styled("текст не найден", dim_far))],
+        LyricsState::Unavailable => vec![Line::from(Span::styled("lyrics not found", dim_far))],
         LyricsState::Synced { lines, .. } => {
             let active = app.lyrics.active_synced_index(pos_ms);
             let center = active.unwrap_or(0) as isize;
@@ -508,22 +508,22 @@ fn draw_side_focused_lyrics(frame: &mut Frame, app: &App, area: Rect) {
         LyricsState::Idle => vec![
             Line::from(""),
             Line::from(""),
-            Line::from(Span::styled("выбери трек", far)),
+            Line::from(Span::styled("pick a track", far)),
         ],
         LyricsState::Loading { .. } => vec![
             Line::from(""),
             Line::from(""),
-            Line::from(Span::styled("поиск текста...", dim_prev_next)),
+            Line::from(Span::styled("searching for lyrics...", dim_prev_next)),
         ],
         LyricsState::Instrumental => vec![
             Line::from(""),
             Line::from(""),
-            Line::from(Span::styled("♪ инструментальная композиция", dim_prev_next)),
+            Line::from(Span::styled("♪ instrumental", dim_prev_next)),
         ],
         LyricsState::Unavailable => vec![
             Line::from(""),
             Line::from(""),
-            Line::from(Span::styled("текст не найден", far)),
+            Line::from(Span::styled("lyrics not found", far)),
         ],
         LyricsState::Synced { lines, .. } => {
             let active = app.lyrics.active_synced_index(pos_ms);
@@ -598,7 +598,7 @@ fn draw_zen_transport(frame: &mut Frame, app: &mut App, area: Rect) {
     };
     let track_label = match app.current_track() {
         Some(t) => format!("  {icon} {} — {}  ", t.artist, t.title),
-        None => format!("  {icon} ничего не играет  "),
+        None => format!("  {icon} nothing playing  "),
     };
     let pos_ms = app.snapshot.position_ms;
     let dur_ms = app.snapshot.duration_ms.unwrap_or(0);

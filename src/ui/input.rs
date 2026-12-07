@@ -706,8 +706,8 @@ mod local_tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(screen.contains("F1 все треки"));
-        assert!(screen.contains("F4 плейлисты"));
+        assert!(screen.contains("F1 All tracks"));
+        assert!(screen.contains("F4 Playlists"));
         click(&mut app, HitAction::LocalTab(LocalView::Folders), 0);
         assert_eq!(app.visible_ids, [top.id]);
         let first = app.local_rows[app.selected_idx].key.clone();
@@ -896,8 +896,8 @@ mod local_tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(screen.contains("Нет файла"));
-        assert!(screen.contains("Не поддерживается"));
+        assert!(screen.contains("Missing file"));
+        assert!(screen.contains("Unsupported"));
         click(&mut app, HitAction::TrackList, 1);
         assert_eq!(app.queue.position(), Some(0));
         let AudioCommand::Open {

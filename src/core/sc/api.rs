@@ -126,7 +126,7 @@ impl ScApi {
             }
         }
         Err(last_error
-            .unwrap_or_else(|| "Не удалось получить client_id SoundCloud. Попробуй позже".into()))
+            .unwrap_or_else(|| "Could not get a SoundCloud client_id. Try again later".into()))
     }
 
     fn get_bytes(&self, url: &str, auth: bool, limit: u64) -> Result<(u16, Vec<u8>), String> {
@@ -144,7 +144,7 @@ impl ScApi {
             .http_status_as_error(false)
             .build()
             .call()
-            .map_err(|_| "SoundCloud недоступен. Проверь интернет или VPN".to_string())?;
+            .map_err(|_| "SoundCloud is unreachable. Check your internet or VPN".to_string())?;
         let status = response.status().as_u16();
         let mut body = Vec::new();
         response
@@ -152,7 +152,7 @@ impl ScApi {
             .as_reader()
             .take(limit)
             .read_to_end(&mut body)
-            .map_err(|_| "Не удалось прочитать ответ SoundCloud".to_string())?;
+            .map_err(|_| "Could not read the SoundCloud response".to_string())?;
         Ok((status, body))
     }
 
@@ -188,18 +188,18 @@ impl ScApi {
                 return Err(sc_http_error(status));
             }
             return serde_json::from_slice(&body)
-                .map_err(|_| "Некорректный JSON-ответ SoundCloud".to_string());
+                .map_err(|_| "Invalid SoundCloud JSON response".to_string());
         }
-        Err("SoundCloud отклонил запрос".into())
+        Err("SoundCloud rejected the request".into())
     }
 
     pub fn me(&mut self) -> Result<ScUser, String> {
         if self.token.is_none() {
-            return Err("SoundCloud: войди по OAuth-токену (нажми L)".into());
+            return Err("SoundCloud: sign in with an OAuth token (press L)".into());
         }
         let value = self.get_json("/me", &[], true)?;
         let user = parse_user(&value)
-            .ok_or_else(|| "SoundCloud вернул некорректный профиль".to_string())?;
+            .ok_or_else(|| "SoundCloud returned an invalid profile".to_string())?;
         self.user_id = Some(user.id.clone());
         Ok(user)
     }
@@ -239,7 +239,7 @@ impl ScApi {
         match value.get("kind").and_then(Value::as_str) {
             Some("track") => Ok(parse_track(&value).into_iter().collect()),
             Some("playlist") => self.extract_playlist_tracks(&value),
-            _ => Err("По этой ссылке SoundCloud не найдены треки".into()),
+            _ => Err("No SoundCloud tracks found for this link".into()),
         }
     }
 
@@ -266,7 +266,7 @@ impl ScApi {
 
     pub fn likes(&mut self) -> Result<Vec<ScTrackItem>, String> {
         if self.token.is_none() {
-            return Err("Для лайков SoundCloud войди в аккаунт (нажми L)".into());
+            return Err("Sign in to see SoundCloud likes (press L)".into());
         }
         let user_id = self.ensure_user_id()?;
         let limit = LIST_LIMIT.to_string();
@@ -284,7 +284,7 @@ impl ScApi {
     /// Every liked track, following `next_href` pages (newest first).
     pub fn likes_all(&mut self) -> Result<Vec<ScTrackItem>, String> {
         if self.token.is_none() {
-            return Err("Для лайков SoundCloud войди в аккаунт (нажми L)".into());
+            return Err("Sign in to see SoundCloud likes (press L)".into());
         }
         let user_id = self.ensure_user_id()?;
         let limit = "200".to_string();
@@ -329,24 +329,24 @@ impl ScApi {
             .http_status_as_error(false)
             .build()
             .call()
-            .map_err(|_| "SoundCloud недоступен. Проверь интернет или VPN".to_string())?;
+            .map_err(|_| "SoundCloud is unreachable. Check your internet or VPN".to_string())?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(sc_http_error(status));
         }
-        let mut file = fs::File::create(path).map_err(|_| "Не удалось создать файл")?;
+        let mut file = fs::File::create(path).map_err(|_| "Could not create file")?;
         std::io::copy(
             &mut response.body_mut().as_reader().take(1024 * 1024 * 1024),
             &mut file,
         )
-        .map_err(|_| "Ошибка скачивания SoundCloud")?;
+        .map_err(|_| "SoundCloud download error")?;
         Ok(())
     }
 
     pub fn user_playlists(&mut self) -> Result<Vec<ScPlaylist>, String> {
         if self.token.is_none() {
             return Err(
-                "Для личных коллекций SoundCloud войди в аккаунт (L) или ищи через /".into(),
+                "Sign in (L) for personal SoundCloud collections, or search with /".into(),
             );
         }
         let user_id = self.ensure_user_id()?;
@@ -468,7 +468,7 @@ impl ScApi {
         let candidates = stream_candidates(&track);
         if candidates.is_empty() {
             return Err(
-                "SoundCloud не отдал доступный поток для этого трека (возможно, DRM или Go+)"
+                "SoundCloud gave no playable stream for this track (maybe DRM or Go+)"
                     .into(),
             );
         }
@@ -509,7 +509,7 @@ impl ScApi {
             }
         }
 
-        Err(last_error.unwrap_or_else(|| "Не удалось открыть поток SoundCloud".into()))
+        Err(last_error.unwrap_or_else(|| "Could not open the SoundCloud stream".into()))
     }
 
     fn resolve_transcoding_url(
@@ -519,7 +519,7 @@ impl ScApi {
     ) -> Result<String, String> {
         let client_id = self.ensure_client_id()?;
         let mut url =
-            Url::parse(transcoding_url).map_err(|_| "Некорректная ссылка потока SoundCloud")?;
+            Url::parse(transcoding_url).map_err(|_| "Invalid SoundCloud stream link")?;
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("client_id", &client_id);
@@ -532,7 +532,7 @@ impl ScApi {
             .get("url")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| "SoundCloud не вернул URL потока".into())
+            .ok_or_else(|| "SoundCloud returned no stream URL".into())
     }
 
     fn download_hls_to_cache(
@@ -542,7 +542,7 @@ impl ScApi {
         track_auth: &str,
     ) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.cache_dir)
-            .map_err(|_| "Не удалось создать папку кэша SoundCloud")?;
+            .map_err(|_| "Could not create the SoundCloud cache folder")?;
         let final_path =
             self.cache_dir
                 .join(format!("sc-{}.{}", sanitize_id(&item.id), candidate.ext));
@@ -554,12 +554,12 @@ impl ScApi {
         let m3u8 = self.get_text(&playlist_url)?;
         let segments = parse_hls_segments(&m3u8, &playlist_url);
         if segments.is_empty() {
-            return Err("SoundCloud HLS-плейлист не содержит сегментов".into());
+            return Err("The SoundCloud HLS playlist has no segments".into());
         }
 
         let tmp_path = final_path.with_extension("part");
         let mut file =
-            fs::File::create(&tmp_path).map_err(|_| "Не удалось записать файл кэша SoundCloud")?;
+            fs::File::create(&tmp_path).map_err(|_| "Could not write the SoundCloud cache file")?;
         for seg_url in segments {
             let (status, bytes) = self.get_bytes(&seg_url, false, MAX_SEGMENT)?;
             if !(200..300).contains(&status) {
@@ -568,14 +568,14 @@ impl ScApi {
             }
             if file.write_all(&bytes).is_err() {
                 let _ = fs::remove_file(&tmp_path);
-                return Err("Ошибка записи кэша SoundCloud".into());
+                return Err("SoundCloud cache write error".into());
             }
         }
         let _ = file.flush();
         drop(file);
         if fs::rename(&tmp_path, &final_path).is_err() {
             let _ = fs::remove_file(&tmp_path);
-            return Err("Не удалось сохранить кэш SoundCloud".into());
+            return Err("Could not save the SoundCloud cache".into());
         }
         prune_cache_dir(&self.cache_dir, MAX_CACHE_BYTES);
         Ok(final_path)
@@ -699,7 +699,7 @@ fn resolve_segment_url(raw: &str, base: Option<&Url>) -> Option<String> {
 
 fn api_url(path: &str, client_id: &str, params: &[(&str, &str)]) -> Result<String, String> {
     let mut url =
-        Url::parse(&format!("{API}{path}")).map_err(|_| "Некорректный адрес SoundCloud")?;
+        Url::parse(&format!("{API}{path}")).map_err(|_| "Invalid SoundCloud address")?;
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("client_id", client_id);
@@ -711,7 +711,7 @@ fn api_url(path: &str, client_id: &str, params: &[(&str, &str)]) -> Result<Strin
 }
 
 fn with_client_id(href: &str, client_id: &str) -> Result<String, String> {
-    let mut url = Url::parse(href).map_err(|_| "Некорректная ссылка SoundCloud")?;
+    let mut url = Url::parse(href).map_err(|_| "Invalid SoundCloud link")?;
     if !url
         .query_pairs()
         .any(|(k, _)| k.eq_ignore_ascii_case("client_id"))
@@ -933,9 +933,9 @@ pub fn token_candidates(raw: &str) -> Vec<String> {
 
 fn sc_http_error(status: u16) -> String {
     match status {
-        401 | 403 => format!("SoundCloud: требуется вход (L) или доступ ограничен (HTTP {status})"),
-        404 => "SoundCloud: трек или коллекция не найдены".into(),
-        429 => "SoundCloud: слишком много запросов, попробуй чуть позже".into(),
+        401 | 403 => format!("SoundCloud: sign-in required (L) or access restricted (HTTP {status})"),
+        404 => "SoundCloud: track or collection not found".into(),
+        429 => "SoundCloud: too many requests, try again shortly".into(),
         code => format!("SoundCloud: HTTP {code}"),
     }
 }

@@ -106,18 +106,18 @@ pub(crate) fn poll(app: &mut App) {
     let result = match saving.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => Err(io::Error::other("Сохранение прервано")),
+        Err(TryRecvError::Disconnected) => Err(io::Error::other("Save interrupted")),
     };
     match result {
         Ok(saved) => {
             let track = dialog.track;
             app.lyrics_attachment = None;
             app.apply_attached_lyrics(track, saved.state);
-            app.set_status(format!("Текст сохранён · {}", saved.path.display()));
+            app.set_status(format!("Lyrics saved · {}", saved.path.display()));
         }
         Err(error) => {
             dialog.saving = None;
-            dialog.error = Some(format!("Не удалось сохранить · {error}"));
+            dialog.error = Some(format!("Could not save · {error}"));
         }
     }
     app.hitboxes.invalidate();
@@ -136,23 +136,23 @@ pub(super) fn draw(frame: &mut Frame, dialog: &Dialog, area: Rect) {
         height,
     );
     let block = Block::bordered()
-        .title(" Добавить текст ")
+        .title(" Add lyrics ")
         .title_bottom(if dialog.text_mode {
-            " Tab режим · F2 сохранить · Esc назад "
+            " Tab mode · F2 save · Esc back "
         } else {
-            " Tab режим · Enter сохранить · Esc назад "
+            " Tab mode · Enter save · Esc back "
         });
     let inner = block.inner(popup);
     let mut lines = vec![
         dialog.title.chars().filter(|ch| !ch.is_control()).collect(),
         if dialog.text_mode {
-            "Вставь или набери текст · Enter новая строка".into()
+            "Paste or type lyrics · Enter new line".into()
         } else {
-            "Вставь путь к файлу .lrc или .txt".into()
+            "Paste the path to an .lrc or .txt file".into()
         },
     ];
     let message = if dialog.saving.is_some() {
-        Some("Сохраняю…")
+        Some("Saving…")
     } else {
         dialog.error.as_deref()
     };

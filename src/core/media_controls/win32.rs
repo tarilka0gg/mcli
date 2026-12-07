@@ -76,7 +76,7 @@ pub(super) fn start(shared: Arc<Shared>, events: Events) -> io::Result<(JoinHand
         .name("music-win32-media".into())
         .spawn(move || {
             if let Err(error) = run(&shared, &events, &preferences, requests) {
-                events.diagnostic(format!("Фоновое управление Windows: {error}"));
+                events.diagnostic(format!("Windows background controls: {error}"));
             }
         })?;
     Ok((worker, handle))
@@ -91,7 +91,7 @@ fn run(
     let window = Window::create()?;
     let _console_handler = ConsoleHandler::install()
         .map_err(|error| {
-            events.diagnostic(format!("Обработчик Ctrl+C: {error}"));
+            events.diagnostic(format!("Ctrl+C handler: {error}"));
         })
         .ok();
     let apartment = smtc::Apartment::initialize();
@@ -102,7 +102,7 @@ fn run(
     {
         Ok(smtc) => Some(smtc),
         Err(error) => {
-            events.diagnostic(format!("SMTC недоступен: {error}"));
+            events.diagnostic(format!("SMTC unavailable: {error}"));
             None
         }
     };
@@ -128,7 +128,7 @@ fn run(
         if let Some(session) = &mut smtc
             && let Err(error) = session.sync(state.clone())
         {
-            events.diagnostic(format!("SMTC отключён после ошибки обновления: {error}"));
+            events.diagnostic(format!("SMTC disabled after update error: {error}"));
             smtc = None;
         }
         for action in requests.try_iter().take(8) {
@@ -298,12 +298,12 @@ impl Hotkeys {
             let hotkey = match input.parse::<Hotkey>() {
                 Ok(hotkey) => hotkey,
                 Err(error) => {
-                    events.diagnostic(format!("Горячая клавиша «{}»: {error}", action.label()));
+                    events.diagnostic(format!("Hotkey '{}': {error}", action.label()));
                     continue;
                 }
             };
             if configured.contains(&hotkey) {
-                events.diagnostic(format!("Горячая клавиша {hotkey} назначена несколько раз"));
+                events.diagnostic(format!("Hotkey {hotkey} is assigned more than once"));
                 continue;
             }
             configured.push(hotkey);
@@ -320,10 +320,10 @@ impl Hotkeys {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() == Some(ERROR_HOTKEY_ALREADY_REGISTERED as i32) {
                     events.diagnostic(format!(
-                        "Горячая клавиша {hotkey} уже занята другой программой"
+                        "Hotkey {hotkey} is already used by another program"
                     ));
                 } else {
-                    events.diagnostic(format!("Горячая клавиша {hotkey} недоступна: {error}"));
+                    events.diagnostic(format!("Hotkey {hotkey} unavailable: {error}"));
                 }
                 continue;
             }

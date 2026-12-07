@@ -47,7 +47,7 @@ pub struct TerminalCaps {
 
 impl Default for TerminalCaps {
     fn default() -> Self {
-        Self::unavailable("возможности терминала не определены", [0; 3])
+        Self::unavailable("terminal capabilities not detected", [0; 3])
     }
 }
 
@@ -97,10 +97,10 @@ impl TerminalCaps {
 
     pub fn description(self) -> String {
         match self.protocol {
-            GraphicsProtocol::Kitty => "Графика · Kitty".into(),
-            GraphicsProtocol::Sixel => "Графика · Sixel".into(),
-            GraphicsProtocol::ITerm2 => "Графика · iTerm2".into(),
-            GraphicsProtocol::None => format!("Графика · {}", self.reason),
+            GraphicsProtocol::Kitty => "Graphics · Kitty".into(),
+            GraphicsProtocol::Sixel => "Graphics · Sixel".into(),
+            GraphicsProtocol::ITerm2 => "Graphics · iTerm2".into(),
+            GraphicsProtocol::None => format!("Graphics · {}", self.reason),
         }
     }
 }
@@ -1197,7 +1197,7 @@ mod tests {
                 label
             );
         }
-        assert!(app.graphics.caps().description().starts_with("Графика · "));
+        assert!(app.graphics.caps().description().starts_with("Graphics · "));
         app.config = AppConfig::default();
         assert_eq!(app.config.glyph_palette, GlyphPalette::Ascii);
         press(&mut app);

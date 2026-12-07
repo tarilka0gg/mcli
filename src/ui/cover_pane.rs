@@ -265,7 +265,7 @@ pub fn mode_buttons(app: &App, view: String) -> Vec<(String, HitAction)> {
         ),
     ];
     if app.view_mode.is_centered_zen() {
-        buttons.push(("h:руки".into(), HitAction::ToggleZenHands));
+        buttons.push(("h:hands".into(), HitAction::ToggleZenHands));
     }
     buttons
 }

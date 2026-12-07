@@ -131,13 +131,13 @@ pub fn save_track(
     };
     let name = format!("{}.{ext}", file_stem(item));
     let staging = dir.join(STAGING);
-    fs::create_dir_all(&staging).map_err(|_| "Не удалось создать папку для сохранения")?;
+    fs::create_dir_all(&staging).map_err(|_| "Could not create save folder")?;
     let tmp = staging.join(&name);
     let fetched = match &resolved {
         ResolvedScAudio::Stream { url, .. } => api.download_to_file(url, &tmp),
         ResolvedScAudio::CachedFile { path, .. } => fs::copy(path, &tmp)
             .map(drop)
-            .map_err(|_| "Не удалось скопировать трек из кэша".to_string()),
+            .map_err(|_| "Could not copy track from cache".to_string()),
     };
     if let Err(err) = fetched {
         let _ = fs::remove_file(&tmp);
@@ -153,7 +153,7 @@ pub fn save_track(
     let final_path = dir.join(&name);
     fs::rename(&tmp, &final_path).map_err(|_| {
         let _ = fs::remove_file(&tmp);
-        "Не удалось сохранить трек".to_string()
+        "Could not save track".to_string()
     })?;
     Ok(SaveOutcome::Saved(final_path))
 }
