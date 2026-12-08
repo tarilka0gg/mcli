@@ -55,6 +55,7 @@ pub struct Snapshot {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub art_url: Option<String>,
     pub duration_ms: Option<u64>,
     pub position_ms: u64,
     pub status: PlaybackStatus,
@@ -83,6 +84,7 @@ impl Snapshot {
             || self.title != old.title
             || self.artist != old.artist
             || self.album != old.album
+            || self.art_url != old.art_url
             || self.duration_ms != old.duration_ms
     }
 }

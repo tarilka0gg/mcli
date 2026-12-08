@@ -70,6 +70,8 @@ pub struct App {
     pub graphics: crate::ui::terminal_graphics::GraphicsManager,
     pub art_req_tx: Sender<ArtRequest>,
     pub art_res_rx: Receiver<ArtLoaded>,
+    /// Cover URL of the playing track for MPRIS.
+    pub art_url: Option<String>,
     pub loaded_art_track: Option<TrackId>,
     art_track: Option<TrackId>,
     terminal_compatibility: bool,
@@ -252,6 +254,7 @@ impl App {
             graphics: Default::default(),
             art_req_tx,
             art_res_rx,
+            art_url: None,
             loaded_art_track: None,
             art_track: None,
             terminal_compatibility: false,
@@ -522,6 +525,7 @@ impl App {
         // Apply loaded artwork if it matches the currently playing track
         while let Ok(loaded) = self.art_res_rx.try_recv() {
             if self.art_track == Some(loaded.track_id) {
+                self.art_url = loaded.art_url;
                 self.graphics.invalidate();
                 self.cover
                     .set_texture(loaded.texture, self.config.transition_particles);

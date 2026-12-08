@@ -6,11 +6,33 @@ mcli plays your local library, streams SoundCloud, and keeps a copy of everythin
 
 The command is `music`.
 
-![Library with the cover of the playing track](assets/screenshot-library.png)
+## Screenshots
 
-![Cover and synced lyrics](assets/screenshot-karaoke.png)
+**Library.** Your music folder with the playing track's cover (here in pixel mode), the visualizer and the controls. `F1`–`F4` switch between all tracks, albums, artists and folders.
 
-<sub>Screenshots use a generated demo library.</sub>
+![Library](assets/screens/library.png)
+
+**Now playing.** Full-screen cover (ASCII, spinning disc), spectrum bars and synced lyrics with the current word highlighted.
+
+![Now playing](assets/screens/now-playing.png)
+
+**SoundCloud.** Search works without an account; after logging in, `F2`/`F3` show your likes and playlists and `D` mirrors them to disk.
+
+![SoundCloud search](assets/screens/soundcloud.png)
+
+**Albums.** Tracks grouped by album; SoundCloud likes and playlists show up here as albums too.
+
+![Albums](assets/screens/albums.png)
+
+**Settings.** Library folder, audio output, SoundCloud auto-save and the 5-band equalizer (here the Bass Boost preset).
+
+![Settings and equalizer](assets/screens/settings.png)
+
+**Help.** `?` lists every key.
+
+![Help](assets/screens/help.png)
+
+<sub>Screenshots use a generated demo library; the SoundCloud results are a live public search.</sub>
 
 ## What it does
 
@@ -20,7 +42,7 @@ The command is `music`.
 - **Mirrors your SoundCloud.** `D` downloads your likes into `SoundCloud/Likes/` and each playlist into `SoundCloud/Playlists/<name>/`, in SoundCloud's order, each list as one album with its cover and an `.m3u8`. Re-running only fetches what is new, four downloads at a time.
 - **Covers.** ASCII, pixel or real images (Kitty / Sixel / iTerm2), still or spinning, with an FFT visualizer around them.
 - **Lyrics.** Synced karaoke from `.lrc`, tags or lrclib.net.
-- **5-band equalizer** with presets, **MPRIS** media keys, optional Discord status.
+- **5-band equalizer** with presets, **MPRIS** media keys and cover art for desktop media widgets, optional Discord status.
 - **Formats.** FLAC, WAV, ALAC, MP3, OGG, Opus, AAC/M4A, all decoded in-process.
 
 ## Build and install

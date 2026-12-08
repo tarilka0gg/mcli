@@ -305,6 +305,9 @@ fn metadata(state: &Snapshot) -> HashMap<&'static str, Value<'static>> {
     if let Some(duration) = state.duration_ms {
         fields.insert("mpris:length", Value::from(micros(duration)));
     }
+    if let Some(url) = &state.art_url {
+        fields.insert("mpris:artUrl", Value::from(url.clone()));
+    }
     fields
 }
 

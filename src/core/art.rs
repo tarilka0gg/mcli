@@ -422,6 +422,8 @@ pub struct ArtRequest {
 pub struct ArtLoaded {
     pub track_id: TrackId,
     pub texture: Arc<CoverTexture>,
+    /// Cover for desktop media widgets (MPRIS `mpris:artUrl`).
+    pub art_url: Option<String>,
 }
 
 pub fn spawn_art_worker() -> (Sender<ArtRequest>, Receiver<ArtLoaded>) {
@@ -435,10 +437,11 @@ pub fn spawn_art_worker() -> (Sender<ArtRequest>, Receiver<ArtLoaded>) {
                 while let Ok(newer) = req_rx.try_recv() {
                     req = newer;
                 }
-                let tex = load_cover_for_source(req.track_id, &req.source);
+                let (tex, art_url) = load_cover_for_source(req.track_id, &req.source);
                 let _ = res_tx.send(ArtLoaded {
                     track_id: req.track_id,
                     texture: Arc::new(tex),
+                    art_url,
                 });
             }
         })
@@ -447,14 +450,18 @@ pub fn spawn_art_worker() -> (Sender<ArtRequest>, Receiver<ArtLoaded>) {
     (req_tx, res_rx)
 }
 
-fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTexture {
+fn load_cover_for_source(
+    track_id: TrackId,
+    source: &TrackSource,
+) -> (CoverTexture, Option<String>) {
     match source {
         TrackSource::Local(path) => {
             if let Some(img) = load_embedded_picture(path)
                 .or_else(|| load_sidecar_picture(path))
                 .or_else(|| load_folder_picture(path))
             {
-                return CoverTexture::from_image(track_id, &img);
+                let url = write_media_cover(track_id, &img);
+                return (CoverTexture::from_image(track_id, &img), url);
             }
         }
         TrackSource::HttpVod {
@@ -462,14 +469,39 @@ fn load_cover_for_source(track_id: TrackId, source: &TrackSource) -> CoverTextur
             ..
         } => {
             if let Some(img) = load_http_picture(url) {
-                return CoverTexture::from_image(track_id, &img);
+                return (CoverTexture::from_image(track_id, &img), Some(url.clone()));
             }
         }
         TrackSource::HttpVod {
             cover_url: None, ..
         } => {}
     }
-    CoverTexture::procedural(track_id)
+    (CoverTexture::procedural(track_id), None)
+}
+
+/// Writes the cover as a small JPEG for desktop media widgets and returns its
+/// `file://` URL. One file per track id so widgets reload on change; the
+/// previous one is removed. Lives in `$XDG_RUNTIME_DIR` (tmpfs) when set.
+fn write_media_cover(track_id: TrackId, img: &DynamicImage) -> Option<String> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(crate::config::app_data_dir);
+    let path = dir.join(format!("mcli-cover-{track_id:016x}.jpg"));
+    if !path.exists() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("mcli-cover-") && name.ends_with(".jpg") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        let small = img.thumbnail(512, 512).to_rgb8();
+        small.save_with_format(&path, image::ImageFormat::Jpeg).ok()?;
+    }
+    Some(format!("file://{}", path.display()))
 }
 
 /// Cover saved next to a cached stream file (e.g. SoundCloud HLS downloads).

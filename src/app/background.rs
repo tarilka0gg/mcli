@@ -25,6 +25,7 @@ impl App {
             title: metadata.map_or_else(String::new, |meta| meta.title.clone()),
             artist: metadata.map_or_else(String::new, |meta| meta.artist.clone()),
             album: metadata.map_or_else(String::new, |meta| meta.album.clone()),
+            art_url: entry.and(self.art_url.clone()),
             duration_ms: entry.and(self.snapshot.duration_ms),
             position_ms: entry.map_or(0, |_| self.snapshot.position_ms),
             status: match self.snapshot.state {

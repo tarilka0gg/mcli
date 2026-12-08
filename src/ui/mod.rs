@@ -239,7 +239,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
 
     let lines = vec![
         Line::from(Span::styled(&rule, dim)),
-        Line::from(Span::styled("  term-player — controls", key)),
+        Line::from(Span::styled("  mcli — controls", key)),
         Line::from(Span::styled(&rule, dim)),
         Line::from(""),
         Line::from("  1–2               local / SoundCloud"),
