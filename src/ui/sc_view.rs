@@ -306,14 +306,14 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
                         ),
                     ]),
                     Line::from(""),
-                    Line::from("Press Enter to sign out of SoundCloud and delete the token."),
+                    Line::from("Press Shift+X to sign out of SoundCloud and delete the token."),
                 ]
             } else {
                 vec![Line::from("You are not signed in.")]
             };
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), chunks[0]);
             frame.render_widget(
-                Paragraph::new("Enter: sign out · Esc: close")
+                Paragraph::new("Shift+X: sign out · Enter/Esc: close")
                     .style(Style::default().fg(Color::Rgb(130, 142, 162))),
                 chunks[1],
             );

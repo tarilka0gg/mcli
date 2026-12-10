@@ -94,7 +94,7 @@ music ~/Music    # a specific folder
 | `Z` `R` | Shuffle / repeat |
 | `Tab` `F` | Player views; `Esc` goes back |
 | `V` `G` `E` | Cover motion / cover style / visualizer |
-| `L` | Log in to SoundCloud |
+| `L` | Log in to SoundCloud (when logged in: account box, `Shift+X` signs out) |
 | `D` | On the SoundCloud tab: download likes and playlists |
 | `T` | Attach lyrics to a local track |
 | `O` | Settings (folder, output, equalizer, SoundCloud, Discord) |
@@ -104,7 +104,7 @@ Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
 
 ## SoundCloud login
 
-Press `L` and paste the value of the `oauth_token` cookie from soundcloud.com (browser developer tools → Storage / Application → Cookies). Paste it whole; the newer JSON-array form is understood.
+Press `L` and paste the value of the `oauth_token` cookie from soundcloud.com (browser developer tools → Storage / Application → Cookies). Paste just the value or anything around it: `OAuth …`, `Bearer …`, an `Authorization:` header, `oauth_token=…`, a whole cookie line or a copied DevTools row, quoted or not, and the newer JSON-array form.
 
 The token is stored in `~/.config/term-player/sc-session`, readable only by you. Treat it like a password. Logging out of soundcloud.com in the browser revokes it.
 

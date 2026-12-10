@@ -38,8 +38,7 @@ async fn serve(shared: &Arc<Shared>, events: &Events) -> Result<()> {
                 shared: Arc::clone(shared),
                 events: events.clone(),
             },
-        )?
-        .name(NAME)?;
+        )?;
     let connection = futures_lite::future::race(builder.build(), async {
         async_io::Timer::after(Duration::from_secs(3)).await;
         Err(zbus::Error::Failure(
@@ -47,6 +46,17 @@ async fn serve(shared: &Arc<Shared>, events: &Events) -> Result<()> {
         ))
     })
     .await?;
+    // Never take the name from (or hand it to) another running copy: a second
+    // instance registers as `music_cli.instance<pid>`, as MPRIS allows.
+    let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
+    match connection.request_name_with_flags(NAME, flags).await {
+        Ok(zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner) => {}
+        Ok(_) | Err(zbus::Error::NameTaken) => {
+            let instance = format!("{NAME}.instance{}", std::process::id());
+            connection.request_name_with_flags(instance, flags).await?;
+        }
+        Err(error) => return Err(error.into()),
+    }
     let player = connection
         .object_server()
         .interface::<_, Player>(PATH)

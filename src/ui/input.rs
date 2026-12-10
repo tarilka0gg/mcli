@@ -358,8 +358,16 @@ fn handle_sc_auth_key(app: &mut App, key: KeyEvent) {
     if let Some(crate::app::sc::ScAuthDialog::TokenInput { input, .. }) = &mut app.sc.auth_dialog {
         input.handle_key(key);
     }
+    let account_menu = matches!(
+        app.sc.auth_dialog,
+        Some(crate::app::sc::ScAuthDialog::AccountMenu)
+    );
     match command_key(key) {
         Some(KeyCode::Esc) => app.close_sc_auth_dialog(),
+        // Enter in the account box only closes it; signing out needs its own key
+        // so a stray L + Enter can't delete the saved token.
+        Some(KeyCode::Enter) if account_menu => app.close_sc_auth_dialog(),
+        Some(KeyCode::Char('X')) if account_menu => app.submit_sc_auth_dialog(),
         Some(KeyCode::Enter) => app.submit_sc_auth_dialog(),
         _ => {}
     }

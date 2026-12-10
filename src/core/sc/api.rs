@@ -876,8 +876,30 @@ fn prune_cache_dir(dir: &Path, max_bytes: u64) {
 
 /// Trims the token and strips a leading `OAuth ` (a leading `Bearer ` is kept
 /// so the auth scheme survives storage).
+/// Accepts whatever the user copied: the bare value, `OAuth <v>`, `Bearer <v>`,
+/// an `Authorization:` header, `oauth_token=<v>`, a whole cookie header, a
+/// copied DevTools cookie row, with or without quotes.
 fn normalize_token(raw: &str) -> String {
-    raw.trim().trim_start_matches("OAuth ").trim().to_string()
+    const SEP: &[char] = &['=', ':', ' ', '\t', '"', '\''];
+    let mut text = raw.trim();
+    if let Some(pos) = text.to_ascii_lowercase().find("oauth_token") {
+        let rest = text[pos + "oauth_token".len()..].trim_start_matches(SEP);
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, ';' | ',' | '"' | '\''))
+            .unwrap_or(rest.len());
+        return rest[..end].to_string();
+    }
+    if text.len() >= 14 && text[..14].eq_ignore_ascii_case("authorization:") {
+        text = text[14..].trim();
+    }
+    text = text.trim_matches(|c| c == '"' || c == '\'').trim();
+    if text.len() > 6 && text[..6].eq_ignore_ascii_case("oauth ") {
+        text = text[6..].trim();
+    }
+    if text.len() > 7 && text[..7].eq_ignore_ascii_case("bearer ") {
+        return format!("Bearer {}", text[7..].trim().trim_matches(|c| c == '"' || c == '\''));
+    }
+    text.trim_matches(|c| c == '"' || c == '\'').to_string()
 }
 
 fn percent_decode(input: &str) -> String {
@@ -955,6 +977,20 @@ mod tests {
             vec!["aaa", "Bearer aaa", "bbb", "Bearer bbb"]
         );
         assert_eq!(token_candidates("OAuth 2-1-x"), vec!["2-1-x", "Bearer 2-1-x"]);
+        for raw in [
+            "2-1-x",
+            "  \"2-1-x\"\n",
+            "OAuth 2-1-x",
+            "oauth 2-1-x",
+            "Authorization: OAuth 2-1-x",
+            "oauth_token=2-1-x",
+            "oauth_token\t2-1-x\t.soundcloud.com\t/\t2027-01-01",
+            "sc_anonymous_id=abc; oauth_token=2-1-x; datadome=zzz",
+            "\"oauth_token\": \"2-1-x\"",
+        ] {
+            assert_eq!(token_candidates(raw), vec!["2-1-x", "Bearer 2-1-x"], "{raw:?}");
+        }
+        assert_eq!(token_candidates("Bearer 2-1-x"), vec!["Bearer 2-1-x", "2-1-x"]);
     }
 
     #[test]
