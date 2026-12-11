@@ -621,7 +621,7 @@ impl CoverRenderer {
             0.0
         } else {
             match mode {
-                CoverMode::Disc | CoverMode::Spin3D => 0.95,
+                CoverMode::Disc | CoverMode::Spin3D => 0.63,
                 CoverMode::StaticGlow => 0.0,
             }
         };
