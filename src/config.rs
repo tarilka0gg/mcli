@@ -5,8 +5,8 @@ use crate::core::library::{
     AudioProbe, dir_contains_audio, is_supported_audio, real_directory, regular_file,
 };
 use crate::core::types::{
-    CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RepeatMode, SortDir,
-    SortField, SourceTab, VisualizerMode, ZenLayout,
+    CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RepeatMode, SortDir, SortField,
+    SourceTab, VisualizerMode, ZenLayout,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -145,7 +145,7 @@ impl Default for AppConfig {
             sort_field: SortField::Artist,
             sort_dir: SortDir::Asc,
             cover_mode: CoverMode::Disc,
-            glyph_palette: GlyphPalette::Ascii,
+            glyph_palette: GlyphPalette::AsciiMini,
             visualizer_mode: VisualizerMode::Bars,
             zen_layout: ZenLayout::CoverLyrics,
             active_tab: SourceTab::Local,
@@ -235,9 +235,8 @@ pub fn load_config() -> (AppConfig, Option<String>) {
 
 fn read_config(path: &Path) -> io::Result<AppConfig> {
     match fs::read(path) {
-        Ok(raw) => serde_json::from_slice(&raw).map_err(|error| {
-            io::Error::other(format!("invalid JSON, line {}", error.line()))
-        }),
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map_err(|error| io::Error::other(format!("invalid JSON, line {}", error.line()))),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(AppConfig::default()),
         Err(err) => Err(err),
     }

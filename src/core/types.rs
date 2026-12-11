@@ -91,7 +91,6 @@ impl TrackMeta {
         let kbps = self.bitrate_kbps.unwrap_or(0) as u64 * 100;
         lossless_bonus + bits + sr + kbps
     }
-
 }
 
 #[derive(Debug, Clone)]
@@ -316,7 +315,6 @@ impl RepeatMode {
             Self::One => Self::Off,
         }
     }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -358,18 +356,39 @@ impl CoverMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum GlyphPalette {
-    #[default]
+    /// Plain ASCII: only a fallback (compatibility mode, no kitty graphics). A saved
+    /// "Ascii" from older versions loads as `AsciiMini`.
+    #[serde(skip_deserializing)]
     Ascii,
+    /// Half blocks: only the fallback for HD without terminal graphics.
+    #[serde(skip_deserializing)]
     HalfBlock,
+    /// The cover as a terminal image.
+    #[serde(alias = "HalfBlock")]
     Pixel,
+    /// ASCII text over half-size ASCII drawn as an image.
+    #[default]
+    #[serde(alias = "Ascii", alias = "AsciiBraille")]
+    AsciiMini,
+    /// Half-size ASCII alone.
+    #[serde(alias = "EdgeMini")]
+    Mini,
+}
+
+/// The image a layered palette draws under the terminal text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArtLayer {
+    Mini,
+    MiniAlone,
 }
 
 impl GlyphPalette {
+    /// The `g` cycle: HD, ASCII over mini ASCII, mini ASCII.
     pub fn next(self) -> Self {
         match self {
-            Self::Ascii => Self::HalfBlock,
-            Self::HalfBlock => Self::Pixel,
-            Self::Pixel => Self::Ascii,
+            Self::Pixel | Self::HalfBlock => Self::AsciiMini,
+            Self::AsciiMini | Self::Ascii => Self::Mini,
+            Self::Mini => Self::Pixel,
         }
     }
 
@@ -378,6 +397,8 @@ impl GlyphPalette {
             Self::Ascii => "ascii",
             Self::HalfBlock => "pixel",
             Self::Pixel => "hd",
+            Self::AsciiMini => "ascii+mini",
+            Self::Mini => "mini",
         }
     }
 
@@ -386,6 +407,17 @@ impl GlyphPalette {
             Self::Ascii => "ASCII",
             Self::HalfBlock => "Pixel",
             Self::Pixel => "HD",
+            Self::AsciiMini => "ASCII + mini ASCII",
+            Self::Mini => "Mini ASCII",
+        }
+    }
+
+    /// The image under the text, for the layered palettes (kitty graphics only).
+    pub fn under_layer(self) -> Option<ArtLayer> {
+        match self {
+            Self::AsciiMini => Some(ArtLayer::Mini),
+            Self::Mini => Some(ArtLayer::MiniAlone),
+            Self::Ascii | Self::HalfBlock | Self::Pixel => None,
         }
     }
 }

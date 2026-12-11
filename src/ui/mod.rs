@@ -1,4 +1,5 @@
 pub mod appearance;
+pub mod art_layers;
 pub mod art_widget;
 pub mod cover_pane;
 pub mod hitboxes;
@@ -12,6 +13,7 @@ pub mod player_pane;
 mod playlists;
 mod sc_view;
 pub mod settings;
+mod shm_image;
 pub mod terminal_graphics;
 pub mod text_input;
 pub mod zen_view;

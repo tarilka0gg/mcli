@@ -7,6 +7,8 @@ const QUERY: &[u8] =
     b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[14t\x1b[c\x1b]11;?\x1b\\";
 const OSC_BACKGROUND: &[u8] = b"\x1b]11;";
 const KEYBOARD_QUERY: &[u8] = b"\x1b[?u";
+/// Image id of the shared memory probe.
+const SHARED_ID: &str = "i=33";
 const DEADLINE: Duration = Duration::from_millis(180);
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -20,6 +22,8 @@ pub(super) struct Geometry {
 #[derive(Default)]
 struct Replies {
     kitty: bool,
+    /// The terminal read the probe image from shared memory.
+    kitty_shared: bool,
     keyboard_enhancements: bool,
     sixel: bool,
     cell: Option<(u16, u16)>,
@@ -38,10 +42,13 @@ impl Replies {
             let end = search(params, b"\x1b\\")?;
             let reply = std::str::from_utf8(&params[..end]).ok()?;
             let (params, message) = reply.split_once(';')?;
-            if !params.split(',').any(|parameter| parameter == "i=31") {
+            if params.split(',').any(|parameter| parameter == "i=31") {
+                self.kitty |= message == "OK";
+            } else if params.split(',').any(|parameter| parameter == SHARED_ID) {
+                self.kitty_shared |= message == "OK";
+            } else {
                 return None;
             }
-            self.kitty |= message == "OK";
             return Some(3 + end + 2);
         }
         let params = tail.strip_prefix(b"\x1b[")?;
@@ -110,7 +117,9 @@ impl Replies {
             cell,
             background,
             reason: "",
+            shared_memory: false,
         }
+        .with_shared_memory(self.kitty_shared)
     }
 }
 
@@ -222,10 +231,20 @@ pub fn probe(writer: &mut impl Write) -> (TerminalCaps, Vec<Event>, bool) {
     )
 }
 
-fn start(writer: &mut impl Write) -> io::Result<Instant> {
+fn start(writer: &mut impl Write, shared: Option<&str>) -> io::Result<Instant> {
     let deadline = Instant::now() + DEADLINE;
     if cfg!(unix) {
         writer.write_all(KEYBOARD_QUERY)?;
+    }
+    if let Some(name) = shared {
+        use base64::Engine as _;
+        // One RGB pixel the terminal must read from shared memory: only a terminal
+        // on this machine can, so ssh sessions keep the inline transfer.
+        write!(
+            writer,
+            "\x1b_G{SHARED_ID},s=1,v=1,a=q,t=s,f=24;{}\x1b\\",
+            base64::engine::general_purpose::STANDARD.encode(name)
+        )?;
     }
     writer.write_all(QUERY)?;
     writer.flush()?;
@@ -253,7 +272,19 @@ pub(super) fn platform_geometry() -> Geometry {
 fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let stdin = io::stdin();
-    let deadline = start(writer)?;
+    let shared = crate::ui::shm_image::name();
+    let shared = crate::ui::shm_image::write(&shared, &[0, 0, 0])
+        .is_ok()
+        .then_some(shared);
+    let deadline = match start(writer, shared.as_deref()) {
+        Ok(deadline) => deadline,
+        Err(error) => {
+            if let Some(name) = &shared {
+                crate::ui::shm_image::unlink(name);
+            }
+            return Err(error);
+        }
+    };
     let mut bytes = Vec::new();
     let mut buffer = [0; 1024];
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
@@ -274,6 +305,9 @@ fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> 
             Err(rustix::io::Errno::INTR) => continue,
             Err(_) => break,
         }
+    }
+    if let Some(name) = &shared {
+        crate::ui::shm_image::unlink(name);
     }
     let (replies, consumed) = split_replies(&bytes);
     let ordinary: Vec<_> = bytes
@@ -340,7 +374,7 @@ fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> 
         } else {
             None
         };
-        let deadline = start(writer)?;
+        let deadline = start(writer, None)?;
         let mut captured = Vec::new();
         let mut records = [INPUT_RECORD::default(); 128];
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {

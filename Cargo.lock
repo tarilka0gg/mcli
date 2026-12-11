@@ -2558,6 +2558,7 @@ dependencies = [
  "icy_sixel",
  "image",
  "lofty",
+ "miniz_oxide 0.8.9",
  "portable-atomic",
  "rand 0.9.2",
  "ratatui",

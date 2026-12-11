@@ -20,8 +20,8 @@ use crate::core::library::{LibraryEvent, index::deduplicate_roots};
 use crate::core::lyrics::{LyricsLoaded, LyricsRequest, LyricsState, spawn_lyrics_worker};
 use crate::core::queue::QueueState;
 use crate::core::types::{
-    AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RequestId,
-    SortDir, SortField, SourceTab, TrackId, TrackMeta, TrackSource, TransportState,
+    AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RequestId, SortDir,
+    SortField, SourceTab, TrackId, TrackMeta, TrackSource, TransportState,
 };
 use crate::core::{audio::eq::EqSettings, discord_rpc::DiscordPresence};
 use crate::ui::hitboxes::HitboxRegistry;
@@ -393,7 +393,11 @@ impl App {
         ) || self.cover.angular_vel.abs() > 1e-3
             || self.cover.transition_t < 1.0
             || self.scanning;
-        if moving || self.animate_until.is_some_and(|until| Instant::now() < until) {
+        if moving
+            || self
+                .animate_until
+                .is_some_and(|until| Instant::now() < until)
+        {
             std::time::Duration::from_millis(33)
         } else {
             std::time::Duration::from_millis(250)
@@ -671,16 +675,22 @@ impl App {
 
     pub fn hd_fallback(&self) -> Option<String> {
         use crate::core::types::GlyphPalette;
-        if self.config.glyph_palette != GlyphPalette::Pixel {
+        let palette = self.config.glyph_palette;
+        if palette != GlyphPalette::Pixel && palette.under_layer().is_none() {
             return None;
         }
+        let name = palette.display_name();
         if self.compatibility_mode() {
-            Some("HD > ASCII: compatibility mode".into())
-        } else if self.graphics.caps().effective(GlyphPalette::Pixel) == GlyphPalette::HalfBlock {
+            Some(format!("{name} > ASCII: compatibility mode"))
+        } else if palette == GlyphPalette::Pixel
+            && self.graphics.caps().effective(palette) == GlyphPalette::HalfBlock
+        {
             Some(format!(
                 "HD > Pixel: {}",
                 self.graphics.caps().unavailable_reason()
             ))
+        } else if self.graphics.caps().effective(palette) == GlyphPalette::Ascii {
+            Some(format!("{name} > ASCII: needs kitty graphics"))
         } else {
             None
         }
@@ -1177,9 +1187,9 @@ mod tests {
 
     #[test]
     fn zen_hands_defaults_off_and_persists_both_toggle_states() {
-        let config: AppConfig = serde_json::from_str(r#"{"glyph_palette":"HalfBlock"}"#).unwrap();
+        let config: AppConfig = serde_json::from_str(r#"{"glyph_palette":"Mini"}"#).unwrap();
         assert!(!config.zen_hands);
-        assert_eq!(config.glyph_palette, GlyphPalette::HalfBlock);
+        assert_eq!(config.glyph_palette, GlyphPalette::Mini);
         let file = TestConfigFile::create(&config);
         let (mut app, _, _) = App::for_test(config);
         app.test_config = ConfigTestTarget::File(file.0.clone());
@@ -1187,7 +1197,7 @@ mod tests {
         app.toggle_zen_hands();
         let saved = file.read();
         assert!(saved.zen_hands);
-        assert_eq!(saved.glyph_palette, GlyphPalette::HalfBlock);
+        assert_eq!(saved.glyph_palette, GlyphPalette::Mini);
         let (restored, _, _) = App::for_test(saved);
         assert!(restored.zen_hands);
         app.toggle_zen_hands();
@@ -1219,7 +1229,7 @@ mod tests {
             restored.config.cover_mode,
             crate::core::types::CoverMode::Spin3D
         );
-        assert_eq!(restored.config.glyph_palette, GlyphPalette::Pixel);
+        assert_eq!(restored.config.glyph_palette, GlyphPalette::AsciiMini);
         restored.switch_tab(SourceTab::Local);
         assert_eq!(restored.view_mode, PlayerView::CoverLyrics);
         assert_eq!(restored.local.view, local::LocalView::Artists);
@@ -1301,13 +1311,7 @@ mod tests {
         let active = app.snapshot.output_format.as_ref().unwrap();
         assert_eq!(active.device_name, "Opened");
         assert_eq!(active.mode, OutputMode::Exclusive);
-        assert!(
-            app.status_msg
-                .as_ref()
-                .unwrap()
-                .0
-                .contains("device busy")
-        );
+        assert!(app.status_msg.as_ref().unwrap().0.contains("device busy"));
     }
 
     #[test]

@@ -138,7 +138,10 @@ fn draw_centered_cover(frame: &mut Frame, app: &mut App, area: Rect) {
             area.right() - width
         };
         let rect = Rect::new(x, cover.y + (cover.height - height) / 2, width, height);
+        // Layered palettes keep their images for the cover; the hands stay text.
+        let hd = app.graphics.caps().effective(app.requested_palette()) == GlyphPalette::Pixel;
         let ready = native
+            && hd
             && app.graphics.request(PlacementRequest {
                 surface,
                 rect,
@@ -146,13 +149,17 @@ fn draw_centered_cover(frame: &mut Frame, app: &mut App, area: Rect) {
                 angle: 0.0,
                 texture_key,
                 source: RasterSource::Thumbnail(Arc::clone(image)),
+                layer: None,
             });
         if !ready {
             draw_hand(
                 frame.buffer_mut(),
                 rect,
                 image,
-                app.requested_palette() == GlyphPalette::Ascii,
+                !matches!(
+                    app.requested_palette(),
+                    GlyphPalette::HalfBlock | GlyphPalette::Pixel
+                ),
             );
         }
     }
@@ -445,11 +452,11 @@ fn draw_karaoke_block(frame: &mut Frame, app: &App, area: Rect, max_lines: usize
 
     let out_lines: Vec<Line<'static>> = match &app.lyrics {
         LyricsState::Idle => vec![],
-        LyricsState::Loading => vec![Line::from(Span::styled("searching for lyrics...", dim_near))],
-        LyricsState::Instrumental => vec![Line::from(Span::styled(
-            "♪ instrumental",
+        LyricsState::Loading => vec![Line::from(Span::styled(
+            "searching for lyrics...",
             dim_near,
         ))],
+        LyricsState::Instrumental => vec![Line::from(Span::styled("♪ instrumental", dim_near))],
         LyricsState::Unavailable => vec![Line::from(Span::styled("lyrics not found", dim_far))],
         LyricsState::Synced { lines, .. } => {
             let active = app.lyrics.active_synced_index(pos_ms);

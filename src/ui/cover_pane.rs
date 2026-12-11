@@ -169,6 +169,11 @@ fn cover_layout(area: Rect, visualizer: VisualizerMode) -> CoverLayout {
 }
 
 pub fn request_cover(app: &mut App, rect: Rect, surface: Surface, mode: CoverMode) -> bool {
+    let layer = app
+        .graphics
+        .caps()
+        .effective(app.requested_palette())
+        .under_layer();
     app.graphics.enabled()
         && app.graphics.request(PlacementRequest {
             rect,
@@ -177,6 +182,7 @@ pub fn request_cover(app: &mut App, rect: Rect, surface: Surface, mode: CoverMod
             angle: app.cover.angle,
             texture_key: app.cover.revision,
             source: RasterSource::Cover(app.cover.texture.clone()),
+            layer,
         })
 }
 
@@ -196,13 +202,19 @@ pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
     let mode = app.config.cover_mode;
     let ready =
         cover.width >= 6 && cover.height >= 4 && request_cover(app, cover, Surface::Cover, mode);
+    // Layered palettes draw their text over the image, at the image's rotation.
+    let layered = native && palette.under_layer().is_some();
     let analysis = app.analyzer.frame();
     let (accent1, accent2) = app.cover.accent_rgb();
     let orbit = (!native
         && app.config.cover_mode == CoverMode::Disc
         && app.config.visualizer_mode == VisualizerMode::Perimeter)
         .then_some(&analysis.bands);
-    if !ready && cover.width >= 6 && cover.height >= 4 {
+    if (!ready || layered) && cover.width >= 6 && cover.height >= 4 {
+        let live_angle = app.cover.angle;
+        if layered && let Some(angle) = app.graphics.shown_layer_angle(Surface::Cover) {
+            app.cover.angle = angle;
+        }
         app.cover.render(
             cover.width.into(),
             cover.height.into(),
@@ -211,6 +223,7 @@ pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
             analysis.bass,
             orbit,
         );
+        app.cover.angle = live_angle;
         frame.render_widget(
             AsciiFrameWidget {
                 frame: &app.cover.frame,
@@ -248,7 +261,8 @@ pub fn mode_buttons(app: &App, view: String) -> Vec<(String, HitAction)> {
         (
             if app.hd_fallback().is_some() {
                 format!(
-                    "g:hd>{}",
+                    "g:{}>{}",
+                    app.config.glyph_palette.label(),
                     app.graphics
                         .caps()
                         .effective(app.requested_palette())
