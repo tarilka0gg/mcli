@@ -385,7 +385,7 @@ impl App {
     }
 
     /// How long the main loop may wait for input before drawing again:
-    /// ~30 fps while anything moves, slow when the screen is static.
+    /// 20 fps while anything moves, slow when the screen is static.
     pub fn frame_interval(&self) -> std::time::Duration {
         let moving = matches!(
             self.snapshot.state,
@@ -394,7 +394,7 @@ impl App {
             || self.cover.transition_t < 1.0
             || self.scanning;
         if moving || self.animate_until.is_some_and(|until| Instant::now() < until) {
-            std::time::Duration::from_millis(33)
+            std::time::Duration::from_millis(50)
         } else {
             std::time::Duration::from_millis(250)
         }
