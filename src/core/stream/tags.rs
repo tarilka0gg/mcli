@@ -49,6 +49,10 @@ pub(crate) fn write_tags(
         .primary_tag()
         .cloned()
         .unwrap_or_else(|| Tag::new(tagged.primary_tag_type()));
+    if cover.is_none() && already_tagged(&tag, tags) {
+        // Re-syncs touch every saved file; leave the ones that are right alone.
+        return Ok(());
+    }
     if !tags.title.is_empty() {
         tag.set_title(tags.title.clone());
     }
@@ -71,8 +75,31 @@ pub(crate) fn write_tags(
         tag.remove_picture_type(PictureType::CoverFront);
         tag.push_picture(cover);
     }
-    tag.save_to_path(path, WriteOptions::default())?;
+    // lofty 0.25.5 can panic in its MP4 writer (assert in write_free_atom when
+    // the size change is exactly 8 bytes). A failed tag write must not take
+    // down a sync or print over the UI.
+    match crate::core::diagnostics::catch_quiet(|| tag.save_to_path(path, WriteOptions::default())) {
+        Some(result) => result?,
+        None => return Err("tag writer panicked".into()),
+    }
     Ok(())
+}
+
+fn already_tagged(tag: &Tag, tags: &Tags) -> bool {
+    let same = |have: Option<std::borrow::Cow<'_, str>>, want: &str| {
+        want.is_empty() || have.as_deref() == Some(want)
+    };
+    same(tag.title(), &tags.title)
+        && same(tag.artist(), &tags.artist)
+        && same(tag.album(), &tags.album)
+        && tags
+            .album_artist
+            .as_deref()
+            .is_none_or(|want| tag.get_string(ItemKey::AlbumArtist) == Some(want))
+        && tags.track.is_none_or(|want| tag.track() == Some(want))
+        && tags
+            .year
+            .is_none_or(|want| tag.get_string(ItemKey::RecordingDate) == Some(&*want.to_string()))
 }
 #[cfg(test)]
 pub(crate) mod tests {
@@ -157,5 +184,40 @@ pub(crate) mod tests {
         let image = front_cover(cover_bytes(ImageFormat::WebP)).unwrap();
         assert_eq!(image.mime_type(), Some(&lofty::picture::MimeType::Jpeg));
         assert_eq!(image.pic_type(), PictureType::CoverFront);
+    }
+}
+
+#[cfg(test)]
+mod real_files {
+    use super::*;
+
+    /// MCLI_TAGTEST_DIR=<dir of copies> cargo test --release real_files -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn rewriting_tags_never_panics() {
+        let Ok(dir) = std::env::var("MCLI_TAGTEST_DIR") else { return };
+        let (mut ok, mut failed, mut skipped) = (0, 0, 0);
+        for (i, entry) in std::fs::read_dir(dir).unwrap().flatten().enumerate() {
+            let path = entry.path();
+            for (track, grow) in [(1u32, 0usize), (1, 8), (2, 8), (2, 16), (2, 0)] {
+                let tags = Tags {
+                    title: String::new(),
+                    artist: String::new(),
+                    album: format!("Likes{}", "x".repeat(grow)),
+                    year: None,
+                    track: Some(track),
+                    album_artist: Some("SoundCloud".into()),
+                };
+                match write_tags(&path, &tags, None) {
+                    Ok(()) => ok += 1,
+                    Err(e) if e.to_string().contains("panicked") => {
+                        failed += 1;
+                        eprintln!("caught lofty panic: {}", path.display());
+                    }
+                    Err(_) => skipped += 1,
+                }
+            }
+        }
+        eprintln!("ok {ok}, caught panics {failed}, other errors {skipped}");
     }
 }

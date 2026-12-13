@@ -111,6 +111,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     limit_malloc_arenas();
     std::panic::set_hook(Box::new(|info| {
+        if core::diagnostics::panics_are_quiet() {
+            return;
+        }
         eprintln!("{}", core::diagnostics::redact(&info.to_string()));
         let backtrace = std::backtrace::Backtrace::capture();
         if backtrace.status() == std::backtrace::BacktraceStatus::Captured {

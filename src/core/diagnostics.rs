@@ -131,3 +131,20 @@ mod tests {
         assert!(!dump.contains("fixture-private"));
     }
 }
+
+thread_local! {
+    static QUIET_PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f`, turning a panic into `None` without printing it over the UI.
+/// For third-party code that may panic on odd input (tag writers).
+pub fn catch_quiet<T>(f: impl FnOnce() -> T) -> Option<T> {
+    QUIET_PANICS.with(|q| q.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok();
+    QUIET_PANICS.with(|q| q.set(false));
+    result
+}
+
+pub fn panics_are_quiet() -> bool {
+    QUIET_PANICS.with(|q| q.get())
+}
