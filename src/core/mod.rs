@@ -6,6 +6,7 @@ pub mod discord_rpc;
 pub mod fft;
 pub mod library;
 pub mod lyrics;
+pub mod lyrics_online;
 pub mod media_controls;
 pub mod queue;
 pub mod sc;

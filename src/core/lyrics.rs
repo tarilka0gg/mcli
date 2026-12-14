@@ -72,11 +72,24 @@ struct CachedLyrics {
     source: String,
     synced: Vec<LyricLine>,
     plain: Vec<String>,
+    /// Unix seconds of the lookup; misses are looked up again after a week.
+    #[serde(default)]
+    checked_at: u64,
+}
+
+const MISS_RECHECK_SECS: u64 = 7 * 24 * 3600;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LrclibResponse {
+    track_name: Option<String>,
+    artist_name: Option<String>,
     instrumental: Option<bool>,
     synced_lyrics: Option<String>,
     plain_lyrics: Option<String>,
@@ -132,8 +145,8 @@ fn resolve_lyrics(agent: &ureq::Agent, req: &LyricsRequest) -> LyricsState {
         return state;
     }
 
-    // 4. Online LRCLIB lookup (free, no API key)
-    if let Some(state) = fetch_lrclib(agent, req) {
+    // 4. Online: LRCLIB, then cleaned-up titles on LRCLIB and Kugou
+    if let Some(state) = fetch_online(agent, req) {
         save_cached_lyrics(req.track_id, &state);
         return state;
     }
@@ -358,6 +371,13 @@ fn load_cached_lyrics(track_id: TrackId) -> Option<LyricsState> {
             source: cached.source,
         }),
         "instrumental" => Some(LyricsState::Instrumental),
+        // Misses from before the extra sources, or older than a week, get another look.
+        "miss"
+            if cached.source != MISS_SOURCES
+                || unix_now().saturating_sub(cached.checked_at) > MISS_RECHECK_SECS =>
+        {
+            None
+        }
         "miss" => Some(LyricsState::Unavailable),
         _ => None,
     }
@@ -370,29 +390,129 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
             source: source.clone(),
             synced: lines.clone(),
             plain: Vec::new(),
+            checked_at: unix_now(),
         },
         LyricsState::Plain { lines, source } => CachedLyrics {
             kind: "plain".to_string(),
             source: source.clone(),
             synced: Vec::new(),
             plain: lines.clone(),
+            checked_at: unix_now(),
         },
         LyricsState::Instrumental => CachedLyrics {
             kind: "instrumental".to_string(),
             source: "lrclib".to_string(),
             synced: Vec::new(),
             plain: Vec::new(),
+            checked_at: unix_now(),
         },
         LyricsState::Unavailable => CachedLyrics {
             kind: "miss".to_string(),
-            source: "lrclib".to_string(),
+            source: MISS_SOURCES.to_string(),
             synced: Vec::new(),
             plain: Vec::new(),
+            checked_at: unix_now(),
         },
         _ => return,
     };
     if let Ok(bytes) = serde_json::to_vec(&cached) {
         let _ = atomic_write(&cache_file_for(track_id), &bytes);
+    }
+}
+
+/// Which sources a cached miss was checked against.
+const MISS_SOURCES: &str = "lrclib+kugou";
+
+/// Online lookup across sources. `None` when no source could be reached,
+/// so a network hiccup is retried later instead of cached as "no lyrics".
+fn fetch_online(agent: &ureq::Agent, req: &LyricsRequest) -> Option<LyricsState> {
+    use crate::core::lyrics_online::{kugou, queries};
+    // Only LRCLIB answering counts: if it was unreachable, a Kugou miss alone
+    // must not be cached as "no lyrics".
+    let mut reached = false;
+    match fetch_lrclib(agent, req) {
+        Some(LyricsState::Unavailable) => reached = true,
+        Some(state) => return Some(state),
+        None => {}
+    }
+    let duration_s = req.duration_ms.map(|ms| ms as f64 / 1000.0);
+    for query in queries(&req.artist, &req.title) {
+        let same_as_raw = query.artist == req.artist.trim() && query.title == req.title.trim();
+        if !same_as_raw {
+            match lrclib_matched(agent, &query) {
+                Ok(Some(found)) => return Some(found_to_state(found, duration_s, "lrclib")),
+                Ok(None) => reached = true,
+                Err(()) => {}
+            }
+        }
+        if let Ok(Some(found)) = kugou(agent, &query) {
+            return Some(found_to_state(found, duration_s, "kugou"));
+        }
+    }
+    reached.then_some(LyricsState::Unavailable)
+}
+
+/// LRCLIB search for a cleaned-up name; results must match artist and title.
+fn lrclib_matched(
+    agent: &ureq::Agent,
+    query: &crate::core::lyrics_online::Query,
+) -> Result<Option<crate::core::lyrics_online::Found>, ()> {
+    use crate::core::lyrics_online::{Found, matches};
+    let mut url = Url::parse("https://lrclib.net/api/search").map_err(drop)?;
+    url.query_pairs_mut()
+        .append_pair("q", format!("{} {}", query.artist, query.title).trim());
+    let items: Vec<LrclibResponse> = agent
+        .get(url.as_str())
+        .call()
+        .map_err(drop)?
+        .body_mut()
+        .read_json()
+        .map_err(drop)?;
+    let best = items
+        .into_iter()
+        .filter(|it| {
+            matches(
+                query,
+                it.artist_name.as_deref().unwrap_or_default(),
+                it.track_name.as_deref().unwrap_or_default(),
+            )
+        })
+        .filter_map(|it| {
+            let synced = it.synced_lyrics.filter(|s| !s.trim().is_empty());
+            let plain = it.plain_lyrics.filter(|s| !s.trim().is_empty());
+            let has_synced = synced.is_some();
+            synced.or(plain).map(|lrc| (has_synced, lrc, it.duration))
+        })
+        .max_by_key(|(has_synced, ..)| *has_synced);
+    Ok(best.map(|(_, lrc, duration_s)| Found { lrc, duration_s }))
+}
+
+/// Synced lyrics only line up with the same recording; for a sped-up,
+/// slowed or remixed upload (length off by more than 5 s) show them as text.
+fn found_to_state(
+    found: crate::core::lyrics_online::Found,
+    track_s: Option<f64>,
+    source: &str,
+) -> LyricsState {
+    let synced = parse_lrc(&found.lrc);
+    let same_length = match (track_s, found.duration_s) {
+        (Some(track), Some(lyrics)) => (track - lyrics).abs() <= 5.0,
+        _ => true,
+    };
+    if !synced.is_empty() && same_length {
+        return LyricsState::Synced {
+            lines: synced,
+            source: source.to_string(),
+        };
+    }
+    let lines = if synced.is_empty() {
+        split_plain_lines(&found.lrc)
+    } else {
+        synced.into_iter().map(|line| line.text).collect()
+    };
+    LyricsState::Plain {
+        lines,
+        source: source.to_string(),
     }
 }
 
@@ -711,5 +831,54 @@ mod tests {
         assert_eq!(state.active_synced_index(5_000), Some(0));
         assert_eq!(state.active_synced_index(12_000), Some(1));
         assert_eq!(state.active_synced_index(30_000), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod online_check {
+    use super::*;
+    use lofty::tag::Accessor;
+
+    /// MCLI_LYRICS_DIR=<folder> cargo test --release online_check -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn compare_old_and_new_lookup_on_real_files() {
+        let Ok(dir) = std::env::var("MCLI_LYRICS_DIR") else { return };
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(7)))
+            .build()
+            .new_agent();
+        let mut files: Vec<_> = fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        files.sort();
+        let step = (files.len() / 60).max(1);
+        let (mut old, mut new, mut total) = (0, 0, 0);
+        for path in files.iter().step_by(step).take(60) {
+            let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) else { continue };
+            let Some(tag) = tagged.primary_tag() else { continue };
+            let req = LyricsRequest {
+                revision: 0,
+                track_id: 0,
+                source: TrackSource::Local(path.clone()),
+                artist: tag.artist().unwrap_or_default().to_string(),
+                title: tag.title().unwrap_or_default().to_string(),
+                album: String::new(),
+                duration_ms: None,
+            };
+            total += 1;
+            let was = matches!(fetch_lrclib(&agent, &req), Some(LyricsState::Synced { .. } | LyricsState::Plain { .. }));
+            let now = fetch_online(&agent, &req);
+            let label = match &now {
+                Some(LyricsState::Synced { source, lines }) => format!("synced/{source} {}", lines.get(lines.len() / 2).map(|l| l.text.as_str()).unwrap_or("")),
+                Some(LyricsState::Plain { source, lines }) => format!("plain/{source} {}", lines.get(lines.len() / 2).map(String::as_str).unwrap_or("")),
+                Some(LyricsState::Instrumental) => "instrumental".into(),
+                Some(_) => "miss".into(),
+                None => "UNREACHABLE".into(),
+            };
+            let is = matches!(now, Some(LyricsState::Synced { .. } | LyricsState::Plain { .. }));
+            old += was as usize;
+            new += is as usize;
+            eprintln!("{}{} | {} - {} => {}", if was { "O" } else { "." }, if is { "N" } else { "." }, req.artist, req.title, label);
+        }
+        eprintln!("old {old}/{total}, new {new}/{total}");
     }
 }
