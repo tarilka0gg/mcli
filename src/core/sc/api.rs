@@ -39,6 +39,10 @@ pub enum ResolvedScAudio {
     },
 }
 
+/// Resolve error for tracks SoundCloud only streams to its own apps:
+/// Go+ previews, DRM-encrypted streams, region blocks.
+pub const NO_STREAM: &str = "SoundCloud gives no stream for this track (Go+, DRM or blocked in your region)";
+
 pub struct ScApi {
     agent: ureq::Agent,
     token: Option<String>,
@@ -467,10 +471,7 @@ impl ScApi {
             .to_string();
         let candidates = stream_candidates(&track);
         if candidates.is_empty() {
-            return Err(
-                "SoundCloud gave no playable stream for this track (maybe DRM or Go+)"
-                    .into(),
-            );
+            return Err(NO_STREAM.into());
         }
 
         // Prefer progressive HTTP streaming (instant start, zero disk cache).

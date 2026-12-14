@@ -2,7 +2,7 @@
 //! the music folder, and SoundCloud likes and playlists can be mirrored into
 //! `SoundCloud/Likes` and `SoundCloud/Playlists/<name>`.
 
-use crate::core::sc::api::ScApi;
+use crate::core::sc::api::{NO_STREAM, ScApi};
 use crate::core::sc::model::ScTrackItem;
 use crate::core::sc::save::{
     STAGING, SaveOutcome, sanitize_file_name, save_folder_cover, save_track, write_ordered_playlist,
@@ -77,7 +77,7 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
             }
             SaveJob::SyncSc { root } => {
                 load_token(&store, &mut api);
-                sync_soundcloud(&mut api, &root, &events);
+                sync_soundcloud(&mut api, &root, &config_dir, &events);
             }
         }
     }
@@ -96,9 +96,48 @@ struct Tally {
     saved: usize,
     present: usize,
     failed: usize,
+    /// Tracks SoundCloud won't stream to us, by id; counted once across lists.
+    unavailable: std::collections::BTreeMap<String, String>,
 }
 
-fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<SaveEvent>) {
+impl Tally {
+    fn summary(&self) -> String {
+        let mut text = format!(
+            "SoundCloud synced: {} new, {} existing",
+            self.saved, self.present
+        );
+        if !self.unavailable.is_empty() {
+            text += &format!(", {} unavailable (Go+/DRM/region)", self.unavailable.len());
+        }
+        if self.failed > 0 {
+            text += &format!(", {} errors", self.failed);
+        }
+        text
+    }
+}
+
+/// Lists the tracks the last sync could not get, so the user can see which.
+fn write_unavailable(config_dir: &std::path::Path, tally: &Tally) {
+    let path = config_dir.join("sc-unavailable.txt");
+    if tally.unavailable.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let mut text = String::from(
+        "# SoundCloud tracks the last sync could not save: Go+ only, DRM-encrypted or blocked in your region.\n",
+    );
+    for (id, name) in &tally.unavailable {
+        text += &format!("{name}  https://api.soundcloud.com/tracks/{id}\n");
+    }
+    let _ = crate::config::atomic_write(&path, text.as_bytes());
+}
+
+fn sync_soundcloud(
+    api: &mut ScApi,
+    root: &std::path::Path,
+    config_dir: &std::path::Path,
+    events: &Sender<SaveEvent>,
+) {
     let status = |text: String| {
         let _ = events.send(SaveEvent::Status(text));
     };
@@ -135,10 +174,8 @@ fn sync_soundcloud(api: &mut ScApi, root: &std::path::Path, events: &Sender<Save
         Err(err) => status(err),
     }
 
-    status(format!(
-        "SoundCloud synced: {} new, {} existing, {} errors",
-        tally.saved, tally.present, tally.failed
-    ));
+    write_unavailable(config_dir, &tally);
+    status(tally.summary());
 }
 
 /// Parallel downloads per list: SoundCloud serves HLS as many small segments,
@@ -161,7 +198,7 @@ fn save_all(
     }
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<SaveOutcome>>> =
+    let results: Mutex<Vec<Option<Result<SaveOutcome, String>>>> =
         Mutex::new((0..items.len()).map(|_| None).collect());
     std::thread::scope(|scope| {
         for _ in 0..SYNC_WORKERS.min(items.len()) {
@@ -174,8 +211,8 @@ fn save_all(
                         break;
                     };
                     let track = u32::try_from(index + 1).ok();
-                    let outcome = save_track(&mut api, item, dir, album, track, &[]).ok();
-                    if let Some(SaveOutcome::Saved(path)) = &outcome {
+                    let outcome = Some(save_track(&mut api, item, dir, album, track, &[]));
+                    if let Some(Ok(SaveOutcome::Saved(path))) = &outcome {
                         let _ = events.send(SaveEvent::Saved(path.clone()));
                     }
                     if let Ok(mut results) = results.lock() {
@@ -194,17 +231,43 @@ fn save_all(
     let mut ordered = Vec::new();
     for (item, outcome) in items.iter().zip(results) {
         match outcome {
-            Some(outcome) => {
+            Some(Ok(outcome)) => {
                 match outcome {
                     SaveOutcome::Saved(_) => tally.saved += 1,
                     SaveOutcome::AlreadyPresent(_) => tally.present += 1,
                 }
                 ordered.push((outcome.path().to_path_buf(), item));
             }
-            None => tally.failed += 1,
+            Some(Err(err)) if err == NO_STREAM => {
+                let name = format!("{} - {}", item.artist, item.title);
+                tally.unavailable.insert(item.id.clone(), name);
+            }
+            Some(Err(_)) | None => tally.failed += 1,
         }
     }
     write_ordered_playlist(&dir, album, &ordered);
     // Workers share the staging folder, so it is removed only once all are done.
     let _ = std::fs::remove_dir(dir.join(STAGING));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_summary_counts_unavailable_tracks_once_and_apart_from_errors() {
+        let mut tally = Tally {
+            present: 1071,
+            ..Tally::default()
+        };
+        assert_eq!(tally.summary(), "SoundCloud synced: 0 new, 1071 existing");
+        for id in ["1", "2", "1"] {
+            tally.unavailable.insert(id.into(), format!("a - {id}"));
+        }
+        tally.failed = 2;
+        assert_eq!(
+            tally.summary(),
+            "SoundCloud synced: 0 new, 1071 existing, 2 unavailable (Go+/DRM/region), 2 errors"
+        );
+    }
 }
