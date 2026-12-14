@@ -111,6 +111,12 @@ pub fn matches(want: &Query, artist: &str, title: &str) -> bool {
     title_ok && artist_ok
 }
 
+/// Same title, word for word (edit tags and brackets aside).
+pub fn same_title(want: &str, got: &str) -> bool {
+    let want = words(want);
+    !want.is_empty() && want == words(got)
+}
+
 /// What an online source found: raw LRC text and the length of the
 /// recording it belongs to.
 pub struct Found {
@@ -297,6 +303,13 @@ mod tests {
             "DVRST、Valerii Zaitsev",
             "Close Eyes (Explicit)"
         ));
+    }
+
+    #[test]
+    fn same_title_ignores_case_and_edit_tags_only() {
+        assert!(same_title("MY JEALOUSY", "My Jealousy"));
+        assert!(same_title("MY JEALOUSY", "MY JEALOUSY (Explicit)"));
+        assert!(!same_title("MY JEALOUSY", "Jealousy"));
     }
 
     #[test]

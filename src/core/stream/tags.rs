@@ -197,7 +197,7 @@ mod real_files {
     fn rewriting_tags_never_panics() {
         let Ok(dir) = std::env::var("MCLI_TAGTEST_DIR") else { return };
         let (mut ok, mut failed, mut skipped) = (0, 0, 0);
-        for (i, entry) in std::fs::read_dir(dir).unwrap().flatten().enumerate() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             for (track, grow) in [(1u32, 0usize), (1, 8), (2, 8), (2, 16), (2, 0)] {
                 let tags = Tags {

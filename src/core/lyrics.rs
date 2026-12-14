@@ -421,7 +421,7 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
 }
 
 /// Which sources a cached miss was checked against.
-const MISS_SOURCES: &str = "lrclib+kugou";
+const MISS_SOURCES: &str = "lrclib+kugou+length";
 
 /// Online lookup across sources. `None` when no source could be reached,
 /// so a network hiccup is retried later instead of cached as "no lyrics".
@@ -449,7 +449,55 @@ fn fetch_online(agent: &ureq::Agent, req: &LyricsRequest) -> Option<LyricsState>
             return Some(found_to_state(found, duration_s, "kugou"));
         }
     }
+    // Re-uploads: the tag artist is the uploader, not the singer. Accept an
+    // exact title whose recording has the same length (within 2 s).
+    if let Some(track_s) = duration_s {
+        let mut tried = Vec::new();
+        for query in queries(&req.artist, &req.title) {
+            if tried.contains(&query.title) {
+                continue;
+            }
+            match lrclib_same_recording(agent, &query.title, track_s) {
+                Ok(Some(found)) => return Some(found_to_state(found, duration_s, "lrclib")),
+                Ok(None) => reached = true,
+                Err(()) => {}
+            }
+            tried.push(query.title);
+        }
+    }
     reached.then_some(LyricsState::Unavailable)
+}
+
+/// LRCLIB search by title alone; only an exact title with the same length counts.
+fn lrclib_same_recording(
+    agent: &ureq::Agent,
+    title: &str,
+    track_s: f64,
+) -> Result<Option<crate::core::lyrics_online::Found>, ()> {
+    use crate::core::lyrics_online::{Found, same_title};
+    let mut url = Url::parse("https://lrclib.net/api/search").map_err(drop)?;
+    url.query_pairs_mut().append_pair("track_name", title.trim());
+    let items: Vec<LrclibResponse> = agent
+        .get(url.as_str())
+        .call()
+        .map_err(drop)?
+        .body_mut()
+        .read_json()
+        .map_err(drop)?;
+    let best = items
+        .into_iter()
+        .filter(|it| {
+            same_title(title, it.track_name.as_deref().unwrap_or_default())
+                && it.duration.is_some_and(|d| (d - track_s).abs() <= 2.0)
+        })
+        .filter_map(|it| {
+            let synced = it.synced_lyrics.filter(|s| !s.trim().is_empty());
+            let plain = it.plain_lyrics.filter(|s| !s.trim().is_empty());
+            let has_synced = synced.is_some();
+            synced.or(plain).map(|lrc| (has_synced, lrc, it.duration))
+        })
+        .max_by_key(|(has_synced, ..)| *has_synced);
+    Ok(best.map(|(_, lrc, duration_s)| Found { lrc, duration_s }))
 }
 
 /// LRCLIB search for a cleaned-up name; results must match artist and title.
@@ -837,6 +885,7 @@ mod tests {
 #[cfg(test)]
 mod online_check {
     use super::*;
+    use lofty::file::AudioFile;
     use lofty::tag::Accessor;
 
     /// MCLI_LYRICS_DIR=<folder> cargo test --release online_check -- --ignored --nocapture
@@ -862,7 +911,7 @@ mod online_check {
                 artist: tag.artist().unwrap_or_default().to_string(),
                 title: tag.title().unwrap_or_default().to_string(),
                 album: String::new(),
-                duration_ms: None,
+                duration_ms: Some(tagged.properties().duration().as_millis() as u64).filter(|&ms| ms > 0),
             };
             total += 1;
             let was = matches!(fetch_lrclib(&agent, &req), Some(LyricsState::Synced { .. } | LyricsState::Plain { .. }));
