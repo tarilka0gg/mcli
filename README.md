@@ -91,10 +91,12 @@ music ~/Music    # a specific folder
 | `1` `2` | Local / SoundCloud |
 | `F1` `F4` | All tracks / folders as playlists (`F5` plays a whole folder) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
-| `Z` `R` | Shuffle / repeat |
+| `X` `R` | Shuffle / repeat (off, all, one) |
+| `l` | Loop this track on/off |
+| `Z` | ASCII size: 1x / 1.5x / 2x / 3x / 5x finer than the terminal grid (ascii+mini and mini styles) |
 | `Tab` `F` | Player views; `Esc` goes back |
 | `V` `G` `E` | Cover motion / cover style / visualizer |
-| `L` | Log in to SoundCloud (when logged in: account box, `Shift+X` signs out) |
+| `Shift+L` | Log in to SoundCloud (when logged in: account box, `Shift+X` signs out) |
 | `D` | On the SoundCloud tab: download likes and playlists |
 | `T` | Attach lyrics to a local track |
 | `O` | Settings (folder, output, equalizer, SoundCloud, Discord) |
@@ -104,7 +106,7 @@ Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
 
 ## SoundCloud login
 
-Press `L` and paste the value of the `oauth_token` cookie from soundcloud.com (browser developer tools → Storage / Application → Cookies). Paste just the value or anything around it: `OAuth …`, `Bearer …`, an `Authorization:` header, `oauth_token=…`, a whole cookie line or a copied DevTools row, quoted or not, and the newer JSON-array form.
+Press `Shift+L` and paste the value of the `oauth_token` cookie from soundcloud.com (browser developer tools → Storage / Application → Cookies). Paste just the value or anything around it: `OAuth …`, `Bearer …`, an `Authorization:` header, `oauth_token=…`, a whole cookie line or a copied DevTools row, quoted or not, and the newer JSON-array form.
 
 The token is stored in `~/.config/term-player/sc-session`, readable only by you. Treat it like a password. Logging out of soundcloud.com in the browser revokes it.
 
@@ -121,6 +123,6 @@ mcli started from [noobsera13-hash/music-cli](https://github.com/noobsera13-hash
 
 The Windows, macOS, Termux and Android code from the original is still in the tree but is not tested here.
 
-The half-size cover letters are rendered from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) Bold, © The JetBrains Mono Project Authors, under the SIL Open Font License 1.1 (`assets/small-glyphs.png`).
+The layered cover styles are drawn by [underlay](https://github.com/tarilka0gg/underlay); its half-size letters are rendered from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) Bold, © The JetBrains Mono Project Authors, under the SIL Open Font License 1.1.
 
 MIT licence, see [LICENSE](LICENSE).

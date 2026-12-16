@@ -1,25 +1,12 @@
-//! Images drawn under the cover's terminal text for the layered palettes:
-//! half-size ASCII. Built at the terminal's own pixel size so
-//! the terminal shows them without scaling, and transparent outside the cover.
+//! Images drawn under the cover's terminal text for the layered palettes, drawn by
+//! the `underlay` library. The cover is sampled here, with the same geometry and
+//! rotation as the text, so the two layers line up; underlay turns the samples into
+//! half-size ASCII at the terminal's own pixel size.
 
 use crate::core::art::{CoverTexture, linear_to_rgb, sample_cells};
 use crate::core::types::{ArtLayer, CoverMode};
-use image::{GrayImage, RgbaImage};
-use std::sync::{LazyLock, Mutex};
-
-/// Small glyphs, sorted by ink. The atlas holds them in this order, 48x96 each,
-/// rendered once from JetBrains Mono Bold (SIL Open Font License 1.1).
-const MINI_CHARS: usize = 12; // " .:ilcxoa08@"
-const ATLAS_PNG: &[u8] = include_bytes!("../../assets/small-glyphs.png");
-static ATLAS: LazyLock<GrayImage> = LazyLock::new(|| {
-    image::load_from_memory(ATLAS_PNG)
-        .expect("small glyph atlas")
-        .to_luma8()
-});
-/// Glyph size and the atlas scaled to it.
-type ScaledAtlas = ((u32, u32), Vec<GrayImage>);
-/// The atlas scaled to the last glyph size asked for.
-static SCALED: Mutex<Option<ScaledAtlas>> = Mutex::new(None);
+use image::RgbaImage;
+use underlay::{Options, Samples, Style};
 
 pub struct LayerRequest<'a> {
     pub layer: ArtLayer,
@@ -35,86 +22,78 @@ pub struct LayerRequest<'a> {
 }
 
 pub fn build(req: &LayerRequest) -> RgbaImage {
-    let (cw, ch) = (u32::from(req.cell.0), u32::from(req.cell.1));
-    let mut image = RgbaImage::new(req.cols as u32 * cw, req.keep_rows as u32 * ch);
-    match req.layer {
-        ArtLayer::Mini => mini(req, &mut image, 1.3, 30.0),
-        ArtLayer::MiniAlone => mini(req, &mut image, 1.4, 30.0),
+    if let ArtLayer::Fine(percent) = req.layer {
+        return fine(req, f32::from(percent) / 100.0);
     }
-    image
-}
-
-fn srgb_luma(rgb: [u8; 3]) -> f32 {
-    (0.2126 * f32::from(rgb[0]) + 0.7152 * f32::from(rgb[1]) + 0.0722 * f32::from(rgb[2])) / 255.0
-}
-
-/// 2x2 small glyphs per cell, picked by brightness.
-fn mini(req: &LayerRequest, image: &mut RgbaImage, gain: f32, lift: f32) {
-    let mut samples = Vec::new();
+    let (per_x, per_y) = Samples::PER_CELL;
+    let mut points = Vec::new();
     sample_cells(
         req.texture,
         req.cols,
         req.rows,
-        2,
-        2,
+        per_x,
+        per_y,
         req.mode,
         req.angle,
         0.95,
-        &mut samples,
+        &mut points,
     );
-    let (cw, ch) = (u32::from(req.cell.0), u32::from(req.cell.1));
-    let (glyph_w, glyph_h) = ((cw / 2).max(1), (ch / 2).max(1));
-    let mut scaled = SCALED.lock().unwrap_or_else(|e| e.into_inner());
-    if scaled
-        .as_ref()
-        .is_none_or(|(size, _)| *size != (glyph_w, glyph_h))
-    {
-        let cell = ATLAS.width() / MINI_CHARS as u32;
-        let glyphs = (0..MINI_CHARS as u32)
-            .map(|i| {
-                let glyph = image::imageops::crop_imm(&*ATLAS, i * cell, 0, cell, ATLAS.height())
-                    .to_image();
-                image::imageops::resize(
-                    &glyph,
-                    glyph_w,
-                    glyph_h,
-                    image::imageops::FilterType::Triangle,
-                )
-            })
-            .collect();
-        *scaled = Some(((glyph_w, glyph_h), glyphs));
-    }
-    let glyphs = &scaled.as_ref().unwrap().1;
-    let (gw, gh) = (req.cols * 2, req.keep_rows * 2);
-    for y in 0..gh {
-        for x in 0..gw {
-            let (c, cov) = samples[y * gw + x];
-            if cov <= 0.0 {
-                continue;
-            }
-            let rgb = linear_to_rgb(c);
-            let rgb = [rgb.r, rgb.g, rgb.b];
-            let index = ((srgb_luma(rgb) * cov * MINI_CHARS as f32) as usize).min(MINI_CHARS - 1);
-            if index == 0 {
-                continue;
-            }
-            let col = rgb.map(|v| (f32::from(v) * gain + lift).min(255.0) as u8);
-            let glyph = &glyphs[index];
-            // glyph cells start at whole pixels inside the terminal cell
-            let ox = (x as u32 / 2) * cw + (x as u32 % 2) * (cw / 2);
-            let oy = (y as u32 / 2) * ch + (y as u32 % 2) * (ch / 2);
-            for (gx, gy, a) in glyph.enumerate_pixels() {
-                if a[0] > 0 {
-                    let alpha = (f32::from(a[0]) * cov) as u8;
-                    image.put_pixel(
-                        ox + gx,
-                        oy + gy,
-                        image::Rgba([col[0], col[1], col[2], alpha]),
-                    );
-                }
-            }
-        }
-    }
+    let width = req.cols * per_x;
+    let samples = Samples::from_fn(req.cols, req.rows, |x, y| {
+        let (linear, coverage) = points[y * width + x];
+        let rgb = linear_to_rgb(linear);
+        (
+            [f32::from(rgb.r), f32::from(rgb.g), f32::from(rgb.b)],
+            coverage,
+        )
+    });
+    let style = match req.layer {
+        ArtLayer::Mini => Style::OverMini,
+        ArtLayer::MiniAlone | ArtLayer::Fine(_) => Style::Mini,
+    };
+    let mut options = Options::new(req.cols as u16, req.rows as u16, req.cell);
+    options.layer_rows = Some(req.keep_rows as u16);
+    // the frame hands its buffers back to underlay's pool when dropped
+    let mut frame = underlay::render_samples(&samples, style, &options);
+    frame.layer.take().unwrap_or_else(|| RgbaImage::new(0, 0))
+}
+
+/// Mini ASCII on a grid `scale` times finer than the terminal's (like
+/// ytcli's `z`): the cover is sampled at that grid and drawn with letters of
+/// the smaller cell, into an image of the cover's own pixel size.
+fn fine(req: &LayerRequest, scale: f32) -> RgbaImage {
+    let (cw, ch) = (f32::from(req.cell.0), f32::from(req.cell.1));
+    let fine_cell = (
+        ((cw / scale).round() as u16).max(2),
+        ((ch / scale).round() as u16).max(4),
+    );
+    // whole fine cells that fit the cover's pixels, so nothing is scaled
+    let cols = ((req.cols as f32 * cw) / f32::from(fine_cell.0)).floor().max(1.0) as usize;
+    let rows = ((req.rows as f32 * ch) / f32::from(fine_cell.1)).floor().max(1.0) as usize;
+    let keep = if req.keep_rows >= req.rows {
+        rows
+    } else {
+        ((req.keep_rows as f32 * ch) / f32::from(fine_cell.1)).floor() as usize
+    };
+    let (per_x, per_y) = Samples::PER_CELL;
+    let mut points = Vec::new();
+    sample_cells(req.texture, cols, rows, per_x, per_y, req.mode, req.angle, 0.95, &mut points);
+    let width = cols * per_x;
+    let samples = Samples::from_fn(cols, rows, |x, y| {
+        let (linear, coverage) = points[y * width + x];
+        let rgb = linear_to_rgb(linear);
+        ([f32::from(rgb.r), f32::from(rgb.g), f32::from(rgb.b)], coverage)
+    });
+    let mut options = Options::new(cols as u16, rows as u16, fine_cell);
+    options.layer_rows = Some(keep as u16);
+    options.max_layer_pixels = 8_000_000;
+    let mut frame = underlay::render_samples(&samples, Style::Mini, &options);
+    let drawn = frame.layer.take().unwrap_or_else(|| RgbaImage::new(0, 0));
+    // the cover's own size: the terminal shows the layer pixel for pixel
+    let mut image = RgbaImage::new(req.cols as u32 * u32::from(req.cell.0), req.keep_rows as u32 * u32::from(req.cell.1));
+    let (ox, oy) = ((image.width().saturating_sub(drawn.width())) / 2, (image.height().saturating_sub(drawn.height())) / 2);
+    image::imageops::overlay(&mut image, &drawn, i64::from(ox), if req.keep_rows >= req.rows { i64::from(oy) } else { 0 });
+    image
 }
 
 #[cfg(test)]
@@ -124,7 +103,7 @@ mod tests {
     #[test]
     fn layers_fill_the_cover_and_leave_the_corners_clear() {
         let texture = CoverTexture::procedural(7);
-        for layer in [ArtLayer::Mini, ArtLayer::MiniAlone] {
+        for layer in [ArtLayer::Mini, ArtLayer::MiniAlone, ArtLayer::Fine(150), ArtLayer::Fine(500)] {
             let image = build(&LayerRequest {
                 layer,
                 texture: &texture,

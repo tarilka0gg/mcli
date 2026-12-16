@@ -423,6 +423,23 @@ impl App {
         self.reset_queue_requests();
     }
 
+    /// `l`: repeat this track on/off; off goes back to the mode before.
+    pub fn toggle_loop(&mut self) {
+        use crate::core::types::RepeatMode;
+        if self.config.repeat == RepeatMode::One {
+            self.config.repeat = self.loop_from.take().unwrap_or(RepeatMode::Off);
+            self.set_status("loop off");
+        } else {
+            self.loop_from = Some(self.config.repeat);
+            self.config.repeat = RepeatMode::One;
+            self.set_status("loop on: this track plays again when it ends");
+        }
+        self.revoke_prime();
+        self.persist_config();
+        self.queue.revision += 1;
+        self.reset_queue_requests();
+    }
+
     pub fn cycle_repeat(&mut self) {
         self.revoke_prime();
         self.config.repeat = self.config.repeat.next();

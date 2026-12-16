@@ -334,7 +334,9 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('p') | KeyCode::Char('P') => app.prev_track(),
         KeyCode::Char('+' | '=' | ']' | '}') => app.adjust_volume(0.05),
         KeyCode::Char('-' | '[' | '{') => app.adjust_volume(-0.05),
-        KeyCode::Char('z') | KeyCode::Char('Z') => app.toggle_shuffle(),
+        KeyCode::Char('z') | KeyCode::Char('Z') => app.cycle_art_scale(),
+        KeyCode::Char('x') | KeyCode::Char('X') => app.toggle_shuffle(),
+        KeyCode::Char('l') => app.toggle_loop(),
         KeyCode::Char('r') | KeyCode::Char('R') => app.cycle_repeat(),
         KeyCode::Char('v') | KeyCode::Char('V') => app.cycle_cover_mode(),
         KeyCode::Char('g') | KeyCode::Char('G') => app.cycle_glyph_palette(),
@@ -343,7 +345,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('d') | KeyCode::Char('D') if app.active_tab == SourceTab::SoundCloud => {
             app.sync_soundcloud()
         }
-        KeyCode::Char('l' | 'L') if app.active_tab == SourceTab::SoundCloud => {
+        KeyCode::Char('L') if app.active_tab == SourceTab::SoundCloud => {
             app.open_sc_auth_dialog();
         }
         KeyCode::Char('s') => app.cycle_sort(false),
@@ -579,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn e_and_button_share_visualizer_cycle_and_l_has_no_action() {
+    fn e_and_button_share_visualizer_cycle_and_shift_l_has_no_action() {
         let mut config = AppConfig::default();
         config.visualizer_mode = VisualizerMode::Perimeter;
         let (mut app, _commands, _events) = App::for_test(config);
@@ -602,13 +604,40 @@ mod tests {
         ] {
             app.view_mode = view;
             let config = app.config.clone();
-            for unused in ['l', 'L', 'д', 'Д'] {
+            // shift+l is the SoundCloud login: nothing on the local tab
+            for unused in ['L', 'Д'] {
                 press(&mut app, KeyCode::Char(unused));
                 assert_eq!(app.view_mode, view);
                 assert_eq!(app.config, config);
                 assert!(!app.show_help && !app.show_settings && !app.search_focused);
             }
         }
+    }
+
+    #[test]
+    fn l_loops_the_track_and_gives_back_the_old_repeat_mode() {
+        use crate::core::types::RepeatMode;
+        let mut config = AppConfig::default();
+        config.repeat = RepeatMode::All;
+        let (mut app, _commands, _events) = App::for_test(config);
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.config.repeat, RepeatMode::One);
+        press(&mut app, KeyCode::Char('д'));
+        assert_eq!(app.config.repeat, RepeatMode::All);
+        let shuffle = app.config.shuffle;
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.config.shuffle, !shuffle);
+    }
+
+    #[test]
+    fn z_steps_the_ascii_size_and_wraps() {
+        let (mut app, _commands, _events) = App::for_test(AppConfig::default());
+        let mut seen = vec![app.config.art_scale];
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Char('z'));
+            seen.push(app.config.art_scale);
+        }
+        assert_eq!(seen, [1.0, 1.5, 2.0, 3.0, 5.0, 1.0]);
     }
 
     #[test]

@@ -380,6 +380,9 @@ pub enum GlyphPalette {
 pub enum ArtLayer {
     Mini,
     MiniAlone,
+    /// Mini ASCII alone on a grid this many hundredths finer than the
+    /// terminal's (`z`); no text over it.
+    Fine(u16),
 }
 
 impl GlyphPalette {

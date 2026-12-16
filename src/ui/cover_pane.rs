@@ -169,11 +169,7 @@ fn cover_layout(area: Rect, visualizer: VisualizerMode) -> CoverLayout {
 }
 
 pub fn request_cover(app: &mut App, rect: Rect, surface: Surface, mode: CoverMode) -> bool {
-    let layer = app
-        .graphics
-        .caps()
-        .effective(app.requested_palette())
-        .under_layer();
+    let layer = app.cover_layer();
     app.graphics.enabled()
         && app.graphics.request(PlacementRequest {
             rect,
@@ -196,7 +192,7 @@ pub fn layout_for(app: &App, area: Rect) -> CoverLayout {
 }
 
 pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
-    let palette = app.graphics.caps().effective(app.requested_palette());
+    let palette = app.cover_palette();
     let native = app.graphics.enabled();
     let cover = placement.cover;
     let mode = app.config.cover_mode;
