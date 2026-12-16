@@ -33,7 +33,7 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 
 base64 = '=0.23.1'
 miniz_oxide = '=0.8.9'
-underlay = { git = 'https://github.com/tarilka0gg/underlay', rev = '275f1d226cd49e9d9859c5e1f396521f835437a6', default-features = false }
+underlay = { git = 'https://github.com/tarilka0gg/underlay', rev = '08949b9eb74fb442a69c805508bf02b8c579d613', default-features = false }
 icy_sixel = { version = '=0.7.0', default-features = false }
 
 # TUI
