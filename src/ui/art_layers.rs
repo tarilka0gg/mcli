@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn layers_fill_the_cover_and_leave_the_corners_clear() {
         let texture = CoverTexture::procedural(7);
-        for layer in [ArtLayer::Mini, ArtLayer::MiniAlone, ArtLayer::Fine(150), ArtLayer::Fine(500)] {
+        for layer in [ArtLayer::Mini, ArtLayer::MiniAlone, ArtLayer::Fine(400), ArtLayer::Fine(500)] {
             let image = build(&LayerRequest {
                 layer,
                 texture: &texture,

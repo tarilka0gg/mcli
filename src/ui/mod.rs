@@ -256,7 +256,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from("  t                 add lyrics to a local track"),
         Line::from("  s / shift+s       change sort / direction"),
         Line::from("  x / r / l         shuffle / repeat / loop this track"),
-        Line::from("  z                 ASCII size: 1x 1.5x 2x 3x 5x finer"),
+        Line::from("  z                 ASCII size: 1x 2x 3x 4x 5x finer"),
         Line::from("  tab / f           change player view"),
         Line::from("  esc               back to the list"),
         Line::from("  click 'view'      change player view"),

@@ -637,7 +637,7 @@ mod tests {
             press(&mut app, KeyCode::Char('z'));
             seen.push(app.config.art_scale);
         }
-        assert_eq!(seen, [1.0, 1.5, 2.0, 3.0, 5.0, 1.0]);
+        assert_eq!(seen, [1.0, 2.0, 3.0, 4.0, 5.0, 1.0]);
     }
 
     #[test]

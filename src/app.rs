@@ -681,7 +681,7 @@ impl App {
         })
     }
 
-    /// `z`: the cover's mini ASCII 1x / 1.5x / 2x / 3x / 5x finer.
+    /// `z`: the cover's mini ASCII 1x / 2x / 3x / 4x / 5x finer.
     pub fn cycle_art_scale(&mut self) {
         let steps = crate::config::ART_SCALES;
         let i = steps

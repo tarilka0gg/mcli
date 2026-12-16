@@ -18,7 +18,15 @@ use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 
 /// The `z` steps of the cover's mini ASCII: times finer than the terminal grid.
-pub const ART_SCALES: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 5.0];
+pub const ART_SCALES: [f32; 5] = [1.0, 2.0, 3.0, 4.0, 5.0];
+
+/// The `z` step closest to `scale`.
+pub fn nearest_scale(scale: f32) -> f32 {
+    ART_SCALES
+        .into_iter()
+        .min_by(|a, b| (a - scale).abs().total_cmp(&(b - scale).abs()))
+        .unwrap_or(1.0)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppConfig {
@@ -129,9 +137,8 @@ impl<'de> Deserialize<'de> for AppConfig {
                 }
             }
         }
-        if !ART_SCALES.contains(&config.art_scale) {
-            config.art_scale = 1.0;
-        }
+        // a step that is gone (1.5x) becomes the nearest one
+        config.art_scale = nearest_scale(config.art_scale);
         config.extra = fields;
         if config.zen_layout == ZenLayout::Towers {
             config.zen_layout = ZenLayout::CoverLyrics;

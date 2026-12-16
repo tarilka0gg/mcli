@@ -93,7 +93,7 @@ music ~/Music    # a specific folder
 | `/` `S` | Search / sort (`Shift+S` reverses) |
 | `X` `R` | Shuffle / repeat (off, all, one) |
 | `l` | Loop this track on/off |
-| `Z` | ASCII size: 1x / 1.5x / 2x / 3x / 5x finer than the terminal grid (ascii+mini and mini styles) |
+| `Z` | ASCII size: 1x / 2x / 3x / 4x / 5x finer than the terminal grid (ascii+mini and mini styles) |
 | `Tab` `F` | Player views; `Esc` goes back |
 | `V` `G` `E` | Cover motion / cover style / visualizer |
 | `Shift+L` | Log in to SoundCloud (when logged in: account box, `Shift+X` signs out) |
