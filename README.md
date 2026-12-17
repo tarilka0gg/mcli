@@ -106,9 +106,18 @@ Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
 
 ## SoundCloud login
 
-Press `Shift+L` and paste the value of the `oauth_token` cookie from soundcloud.com (browser developer tools → Storage / Application → Cookies). Paste just the value or anything around it: `OAuth …`, `Bearer …`, an `Authorization:` header, `oauth_token=…`, a whole cookie line or a copied DevTools row, quoted or not, and the newer JSON-array form.
+SoundCloud's web login is two cookies: `oauth_token`, which lasts 24 hours, and `oauth_refresh_token`, which buys a new one. mcli keeps both and renews the token itself, so you log in once.
 
-The token is stored in `~/.config/term-player/sc-session`, readable only by you. Treat it like a password. Logging out of soundcloud.com in the browser revokes it.
+1. Open a private window, log in to soundcloud.com there.
+2. Developer tools → Storage / Application → Cookies → `https://soundcloud.com`: copy `oauth_token` and `oauth_refresh_token`.
+3. Close the private window **without logging out** (logging out revokes the login).
+4. In mcli press `Shift+L` and paste `<oauth_token> <oauth_refresh_token>` (a space between), or a whole `Cookie:` line holding both.
+
+Why a private window: every renewal replaces the refresh token, so mcli and a browser can't share one login; whichever renews second is logged out. For the same reason, log in separately (one private window each) on each computer that runs mcli.
+
+Only `oauth_token` also works (any of `OAuth …`, `Bearer …`, an `Authorization:` header, `oauth_token=…`, a DevTools row, the JSON-array form), but then you are logged out when it expires.
+
+The login is stored in `~/.config/term-player/sc-session`, readable only by you. Treat it like a password.
 
 Auto-save can be switched off in Settings › SoundCloud or with `"auto_save_played": false` in `config.json`.
 

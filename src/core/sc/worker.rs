@@ -79,6 +79,7 @@ pub fn spawn_sc_worker(config_dir: PathBuf) -> (Sender<ScRequest>, Receiver<ScRe
 fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<ScResponse>) {
     let store = ScSecretStore::new(&config_dir);
     let mut api = ScApi::new(config_dir.join("sc-cache"), None);
+    api.set_store(store.clone());
 
     while let Ok(request) = req_rx.recv() {
         match request {
@@ -94,6 +95,7 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                     } else if let Ok(fetched) = api.me() {
                         let _ = store.save(&StoredScSession {
                             token: stored.token,
+                            refresh_token: stored.refresh_token,
                             user_id: Some(fetched.id.clone()),
                             username: Some(fetched.username.clone()),
                         });
@@ -107,6 +109,8 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                 }
             },
             ScRequest::SignInWithToken { token } => {
+                let refresh_token = super::session::pasted_refresh_token(&token);
+                let token = super::session::pasted_access_token(&token);
                 let cleaned = token.trim().trim_start_matches("OAuth ").trim().to_string();
                 if cleaned.is_empty() {
                     let _ = res_tx.send(ScResponse::AuthError(
@@ -130,6 +134,7 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                     Some((token, user)) => {
                         let _ = store.save(&StoredScSession {
                             token,
+                            refresh_token,
                             user_id: Some(user.id.clone()),
                             username: Some(user.username.clone()),
                         });

@@ -287,7 +287,7 @@ impl App {
         } else {
             self.sc.auth_dialog = Some(ScAuthDialog::TokenInput {
                 input: TextField::default(),
-                status: "Paste the oauth_token cookie value from soundcloud.com and press Enter".into(),
+                status: "Paste oauth_token, a space, oauth_refresh_token (soundcloud.com cookies), Enter".into(),
             });
         }
     }

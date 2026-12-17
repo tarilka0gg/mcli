@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 pub struct StoredScSession {
     pub token: String,
+    /// Buys a new access token when the 24-hour one runs out (newer logins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
     #[serde(default)]
     pub user_id: Option<String>,
     #[serde(default)]
@@ -21,11 +24,17 @@ impl std::fmt::Debug for StoredScSession {
     }
 }
 
+#[derive(Clone)]
 pub struct ScSecretStore(PathBuf);
 
 impl ScSecretStore {
     pub fn new(directory: &Path) -> Self {
         Self(directory.join("sc-session"))
+    }
+
+    /// Held while the login is renewed: the refresh token works only once.
+    pub fn lock_path(&self) -> PathBuf {
+        self.0.with_file_name("sc-session.lock")
     }
 
     pub fn load(&self) -> io::Result<Option<StoredScSession>> {
@@ -137,6 +146,7 @@ mod tests {
         assert!(store.load().unwrap().is_none());
         let session = StoredScSession {
             token: "2-299999-test-secret".into(),
+            refresh_token: Some("refresh-test-secret".into()),
             user_id: Some("12345".into()),
             username: Some("dj_test".into()),
         };
@@ -144,6 +154,8 @@ mod tests {
         let loaded = store.load().unwrap().unwrap();
         assert_eq!(loaded.token, "2-299999-test-secret");
         assert!(!format!("{loaded:?}").contains("2-299999-test-secret"));
+        assert_eq!(loaded.refresh_token.as_deref(), Some("refresh-test-secret"));
+        assert!(!format!("{loaded:?}").contains("refresh-test-secret"));
         store.clear().unwrap();
         assert!(store.load().unwrap().is_none());
         let _ = fs::remove_dir_all(&dir);

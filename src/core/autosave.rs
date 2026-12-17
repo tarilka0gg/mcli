@@ -57,6 +57,7 @@ fn spawn_lane(name: &str, config_dir: PathBuf, events: Sender<SaveEvent>) -> Sen
 fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEvent>) {
     let store = ScSecretStore::new(&config_dir);
     let mut api = ScApi::new(config_dir.join("sc-cache"), None);
+    api.set_store(store.clone());
     let status = |text: String| {
         let _ = events.send(SaveEvent::Status(text));
     };

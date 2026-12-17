@@ -1,4 +1,6 @@
 use super::model::{ScPlaylist, ScTrackItem, ScUser};
+use super::secrets::ScSecretStore;
+use super::session;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -49,6 +51,8 @@ pub struct ScApi {
     client_id: Option<String>,
     user_id: Option<String>,
     cache_dir: PathBuf,
+    /// Where the login lives, so an expiring token can be renewed.
+    store: Option<ScSecretStore>,
 }
 
 impl ScApi {
@@ -57,6 +61,7 @@ impl ScApi {
         let mut other = Self::new(self.cache_dir.clone(), self.token.clone());
         other.user_id = self.user_id.clone();
         other.client_id = self.client_id.clone();
+        other.store = self.store.clone();
         other
     }
 
@@ -73,12 +78,28 @@ impl ScApi {
             client_id: None,
             user_id: None,
             cache_dir,
+            store: None,
         }
     }
 
     pub fn set_token(&mut self, token: Option<String>, user_id: Option<String>) {
         self.token = token.map(|t| normalize_token(&t)).filter(|t| !t.is_empty());
         self.user_id = user_id;
+    }
+
+    /// Renew the login through this store when the token expires.
+    pub fn set_store(&mut self, store: ScSecretStore) {
+        self.store = Some(store);
+    }
+
+    /// Swap an expiring (or refused, with `force`) token for a fresh one.
+    fn renew(&mut self, force: bool) -> Result<(), String> {
+        let (Some(store), Some(token)) = (&self.store, &self.token) else {
+            return Err(session::EXPIRED.into());
+        };
+        let renewed = session::refresh(store, &self.agent, token, force)?;
+        self.token = Some(normalize_token(&renewed.token)).filter(|t| !t.is_empty());
+        Ok(())
     }
 
     fn shared_slot() -> &'static Mutex<Option<String>> {
@@ -176,7 +197,11 @@ impl ScApi {
         params: &[(&str, &str)],
         auth: bool,
     ) -> Result<Value, String> {
-        for attempt in 0..2 {
+        if auth && self.token.as_deref().is_some_and(session::needs_refresh) {
+            self.renew(false)?;
+        }
+        let mut renewed = false;
+        for attempt in 0..3 {
             let client_id = self.ensure_client_id()?;
             let url = if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
                 with_client_id(path_or_url, &client_id)?
@@ -186,6 +211,11 @@ impl ScApi {
             let (status, body) = self.get_bytes(&url, auth, MAX_JSON)?;
             if (status == 401 || status == 403) && attempt == 0 && !auth {
                 self.invalidate_client_id();
+                continue;
+            }
+            if status == 401 && auth && !renewed && self.store.is_some() && self.token.as_deref().and_then(session::jwt_claims).is_some() {
+                renewed = true;
+                self.renew(true)?;
                 continue;
             }
             if !(200..300).contains(&status) {

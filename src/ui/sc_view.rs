@@ -269,7 +269,7 @@ pub fn draw_sc_auth_dialog(frame: &mut Frame, app: &App, area: Rect) {
             let masked = "*".repeat(input.as_str().chars().count().min(40));
             let lines = vec![
                 Line::from(Span::styled(
-                    "OAuth token (oauth_token cookie, hidden while typing):",
+                    "oauth_token and oauth_refresh_token cookies, space between (hidden):",
                     Style::default().fg(Color::Rgb(150, 161, 181)),
                 )),
                 Line::from(vec![
