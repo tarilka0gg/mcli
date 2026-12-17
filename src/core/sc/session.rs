@@ -222,6 +222,29 @@ mod tests {
         eprintln!("profile ok: {}", !me.id.is_empty());
     }
 
+    /// A dead login (expired, no refresh token) still plays public tracks:
+    /// `MUSIC_SC_STALE_SESSION=<sc-session file> cargo test live_stale -- --ignored`
+    #[test]
+    #[ignore]
+    fn live_stale_login_goes_as_guest() {
+        let src = std::env::var("MUSIC_SC_STALE_SESSION").unwrap();
+        let dir = std::env::temp_dir().join(format!("mcli-stale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ScSecretStore::new(&dir);
+        let stale: StoredScSession = serde_json::from_slice(&std::fs::read(src).unwrap()).unwrap();
+        assert!(needs_refresh(&stale.token) && stale.refresh_token.is_none());
+        store.save(&stale).unwrap();
+        let mut api = crate::core::sc::api::ScApi::new(dir.join("cache"), Some(stale.token));
+        api.set_store(store);
+        let tracks = api.resolve_url_tracks("https://soundcloud.com/forss/flickermood");
+        let _ = std::fs::remove_dir_all(&dir);
+        let tracks = tracks.unwrap();
+        assert!(!tracks.is_empty());
+        let audio = api.resolve_audio(&tracks[0]);
+        eprintln!("resolved {} track(s), stream: {}", tracks.len(), audio.is_ok());
+        assert!(audio.is_ok());
+    }
+
     #[test]
     fn splits_pasted_pairs() {
         let access = jwt(1);

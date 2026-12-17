@@ -102,6 +102,15 @@ impl ScApi {
         Ok(())
     }
 
+    /// For requests that work without a login: use it if it is valid or can
+    /// be renewed; otherwise go as a guest instead of sending a dead token.
+    fn optional_auth(&mut self) -> bool {
+        if self.token.as_deref().is_some_and(session::needs_refresh) && self.renew(false).is_err() {
+            return false;
+        }
+        self.token.is_some()
+    }
+
     fn shared_slot() -> &'static Mutex<Option<String>> {
         SHARED_CLIENT_ID.get_or_init(|| Mutex::new(None))
     }
@@ -269,7 +278,8 @@ impl ScApi {
     }
 
     pub fn resolve_url_tracks(&mut self, target_url: &str) -> Result<Vec<ScTrackItem>, String> {
-        let value = self.get_json("/resolve", &[("url", target_url)], self.token.is_some())?;
+        let auth = self.optional_auth();
+        let value = self.get_json("/resolve", &[("url", target_url)], auth)?;
         match value.get("kind").and_then(Value::as_str) {
             Some("track") => Ok(parse_track(&value).into_iter().collect()),
             Some("playlist") => self.extract_playlist_tracks(&value),
@@ -412,11 +422,8 @@ impl ScApi {
     }
 
     pub fn playlist_tracks(&mut self, playlist_id: &str) -> Result<Vec<ScTrackItem>, String> {
-        let value = self.get_json(
-            &format!("/playlists/{playlist_id}"),
-            &[],
-            self.token.is_some(),
-        )?;
+        let auth = self.optional_auth();
+        let value = self.get_json(&format!("/playlists/{playlist_id}"), &[], auth)?;
         self.extract_playlist_tracks(&value)
     }
 
@@ -456,7 +463,8 @@ impl ScApi {
         let mut map = HashMap::new();
         for chunk in ids.chunks(50) {
             let joined = chunk.join(",");
-            if let Ok(value) = self.get_json("/tracks", &[("ids", &joined)], self.token.is_some()) {
+            let auth = self.optional_auth();
+            if let Ok(value) = self.get_json("/tracks", &[("ids", &joined)], auth) {
                 for entry in value.as_array().map(Vec::as_slice).unwrap_or_default() {
                     if let Some(track) = parse_track(entry) {
                         map.insert(track.id.clone(), track);
@@ -493,7 +501,8 @@ impl ScApi {
         } else {
             track_id.as_str()
         };
-        let track = self.get_json(&format!("/tracks/{track_id}"), &[], self.token.is_some())?;
+        let auth = self.optional_auth();
+        let track = self.get_json(&format!("/tracks/{track_id}"), &[], auth)?;
         let track_auth = track
             .get("track_authorization")
             .and_then(Value::as_str)
@@ -558,7 +567,8 @@ impl ScApi {
                 q.append_pair("track_authorization", track_auth);
             }
         }
-        let value = self.get_json(url.as_str(), &[], self.token.is_some())?;
+        let auth = self.optional_auth();
+        let value = self.get_json(url.as_str(), &[], auth)?;
         value
             .get("url")
             .and_then(Value::as_str)
