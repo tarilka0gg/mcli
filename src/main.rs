@@ -107,7 +107,25 @@ fn limit_malloc_arenas() {
     }
 }
 
+/// A release archive carries ffmpeg in `music-tools` beside the program: put
+/// that folder first on PATH, so it is the one used whatever the system has
+/// or lacks. The program's own path is the real file's, so a link to `music`
+/// elsewhere works.
+fn use_bundled_tools() {
+    let Some(tools) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("music-tools"))) else { return };
+    if !tools.is_dir() {
+        return;
+    }
+    let mut paths = vec![tools];
+    paths.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths));
+    if let Ok(joined) = std::env::join_paths(paths) {
+        // SAFETY: the first thing main does; no other thread exists yet.
+        unsafe { std::env::set_var("PATH", joined) };
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use_bundled_tools();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     limit_malloc_arenas();
     std::panic::set_hook(Box::new(|info| {

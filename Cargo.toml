@@ -1,6 +1,6 @@
 [package]
 name = "term-player"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2024"
 description = "Hi-Res terminal audio player with ASCII art animations, FFT visualizer, lyrics, and streaming"
 

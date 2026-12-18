@@ -45,6 +45,17 @@ The command is `music`.
 - **5-band equalizer** with presets, **MPRIS** media keys and cover art for desktop media widgets, optional Discord status.
 - **Formats.** FLAC, WAV, ALAC, MP3, OGG, Opus, AAC/M4A, all decoded in-process.
 
+## Install from a release
+
+For Linux x86_64 there is an archive with `music` and the `ffmpeg` it uses, on the [releases page](https://github.com/tarilka0gg/mcli/releases/latest):
+
+```sh
+tar xf music-1.0.0-linux-x86_64.tar.xz
+music-1.0.0-linux-x86_64/install.sh      # copies to ~/.local/share/mcli, links ~/.local/bin/music
+```
+
+It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) and the ALSA library.
+
 ## Build and install
 
 Linux, with Rust (stable), ALSA headers and pkg-config:
