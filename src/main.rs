@@ -3,6 +3,7 @@ mod cache;
 mod config;
 mod core;
 mod ui;
+mod update;
 
 use app::App;
 use crossterm::event::{
@@ -55,6 +56,7 @@ enum Action {
     Version,
     CacheInfo,
     ClearCache,
+    Update,
 }
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Action {
@@ -65,6 +67,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Action {
             Some("--help") => return Action::Help,
             Some("--cache-info") => return Action::CacheInfo,
             Some("--clear-cache") => return Action::ClearCache,
+            Some("--update") => return Action::Update,
             _ => {}
         }
     }
@@ -141,10 +144,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match parse_args(std::env::args_os().skip(1)) {
         Action::Version => println!("music-cli {}", env!("CARGO_PKG_VERSION")),
         Action::Help => println!(
-            "music [--ascii] [--] [PATH ...]\n  --ascii        Compatibility mode for this run\n  --cache-info   Show data and cache paths and sizes\n  --clear-cache  Remove library and lyrics caches\n  --version      Print the version"
+            "music [--ascii] [--] [PATH ...]\n  --ascii        Compatibility mode for this run\n  --cache-info   Show data and cache paths and sizes\n  --clear-cache  Remove library and lyrics caches\n  --update       Install the newest release in place of this one\n  --version      Print the version"
         ),
         Action::CacheInfo => cache::print_info()?,
         Action::ClearCache => cache::clear()?,
+        Action::Update => update::run()?,
         Action::Play {
             paths,
             compatibility,

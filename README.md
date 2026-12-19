@@ -56,6 +56,8 @@ music-1.0.0-linux-x86_64/install.sh      # copies to ~/.local/share/mcli, links 
 
 It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) and the ALSA library.
 
+Releases after 1.0.0 update themselves: `music --update` downloads the newest release, checks its checksum and puts it in place of the installed one. Settings and music stay. A `music` built from source is only told that a newer release is out.
+
 ## Build and install
 
 Linux, with Rust (stable), ALSA headers and pkg-config:
