@@ -70,7 +70,7 @@ pub struct TrackDecoder {
     duration_ms: Option<u64>,
     seekable: bool,
     native_flac: bool,
-    local_flac_path: Option<PathBuf>,
+    local_path: Option<PathBuf>,
     skip_input_frames: usize,
 
     // Scratch buffer for interleaved f32 samples from decoded packets
@@ -225,8 +225,8 @@ impl TrackDecoder {
         };
 
         let native_flac = format.format_info().short_name == "flac";
-        let local_flac_path = match &playable.source {
-            TrackSource::Local(path) if native_flac => Some(path.clone()),
+        let local_path = match &playable.source {
+            TrackSource::Local(path) => Some(path.clone()),
             _ => None,
         };
         Ok(Self {
@@ -240,7 +240,7 @@ impl TrackDecoder {
             duration_ms,
             seekable,
             native_flac,
-            local_flac_path,
+            local_path,
             skip_input_frames: 0,
             decode_scratch: Vec::with_capacity(8192),
             src_queue: VecDeque::with_capacity(8192),
@@ -275,11 +275,17 @@ impl TrackDecoder {
         let target_time = Time::try_new(secs, nanos)
             .ok_or_else(|| "Invalid seek position".to_string())?;
         // Symphonia 0.6.1 can retain the previous FLAC frame header when a seek
-        // lands on a frame boundary. Start local FLAC seeks with a fresh parser.
-        let mut fresh_format = if let Some(path) = &self.local_flac_path {
+        // lands on a frame boundary, and its MP4 reader cannot seek once it
+        // has read the last packet (the last half second of an m4a, as heard).
+        // Those start over with a fresh parser.
+        let mut fresh_format = if let Some(path) = &self.local_path
+            && (self.native_flac || self.eof_reached)
+        {
             let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
             let mut hint = Hint::new();
-            hint.with_extension("flac");
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                hint.with_extension(ext);
+            }
             Some(probe_audio(&hint, Box::new(file)).map_err(|e| format!("Seek error: {e}"))?)
         } else {
             None
@@ -672,5 +678,42 @@ fn a_broken_sample_rate_is_refused_before_anything_is_sized_by_it() {
         };
         assert!(TrackDecoder::open(&playable, 48_000, 2).is_err(), "{rate}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Seeking back from the last moments of an m4a (the decoder has read the
+/// whole file by then, the listener is half a second behind).
+#[cfg(test)]
+#[test]
+fn an_m4a_read_to_its_end_can_still_seek() {
+    let dir = std::env::temp_dir().join(format!("mc-m4a-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tone.m4a");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2", "-c:a", "aac"])
+        .arg(&path)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        eprintln!("ffmpeg missing, skipping");
+        return;
+    }
+    let playable = Playable {
+        track_id: 1,
+        source: TrackSource::Local(path),
+        duration_ms: None,
+    };
+    let mut decoder = TrackDecoder::open(&playable, 48_000, 2).unwrap();
+    while matches!(decoder.next_block(1), DecodeStep::Block(_)) {}
+    assert_eq!(decoder.seek_ms(1000).unwrap(), 1000);
+    let mut frames = 0;
+    loop {
+        match decoder.next_block(1) {
+            DecodeStep::Block(block) => frames += block.valid_frames,
+            DecodeStep::Eof => break,
+            DecodeStep::Error(error) => panic!("{error}"),
+        }
+    }
+    assert!((45_000..52_000).contains(&frames), "{frames}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
