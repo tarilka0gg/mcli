@@ -16,7 +16,13 @@ pub(super) struct Transport {
     primed: Option<QueueTransition>,
     pending_seek: Option<RequestId>,
     pause_requested: Option<bool>,
+    /// Set while the queue moves by itself: how many files in a row were
+    /// broken or gone. A track the user picked is never skipped.
+    skipped: Option<u8>,
 }
+
+/// Then something else is wrong (folder or drive gone): stop and say so.
+const MAX_SKIPS: u8 = 5;
 
 impl App {
     pub(super) fn start_local_queue(&mut self, order: Vec<TrackId>, start: usize, ordered: bool) {
@@ -138,6 +144,9 @@ impl App {
             if let Some(meta) = self.pending_stream_meta.take() {
                 self.stream_now_playing = Some(meta);
             }
+            if let Some(skipped) = &mut self.transport.skipped {
+                *skipped = 0;
+            }
             self.prime_next_track();
         }
     }
@@ -161,7 +170,22 @@ impl App {
             self.transport.pause_requested = None;
             self.pending_stream_meta = None;
         }
-        self.set_status(error.to_string());
+        let message = error.to_string();
+        if let Some(skipped) = self.transport.skipped
+            && skipped < MAX_SKIPS
+            && !matches!(error, DecodeError::Http(_))
+            && self
+                .queue
+                .current()
+                .is_some_and(|entry| !matches!(entry.source, QueueSource::SoundCloud(_)))
+            && let Some(pos) = self.queue.next(self.config.repeat, false)
+        {
+            self.advance_to(pos);
+            self.transport.skipped = Some(skipped + 1);
+            self.set_status(format!("Skipped a file that does not play: {message}"));
+            return;
+        }
+        self.set_status(message);
     }
 
     pub(super) fn prime_next_track(&mut self) {
@@ -263,6 +287,7 @@ impl App {
         self.revoke_prime();
         if let Some(pos) = self.queue.next(self.config.repeat, true) {
             self.advance_to(pos);
+            self.transport.skipped = Some(0);
         } else {
             self.queue.revision += 1;
         }
@@ -722,6 +747,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_broken_file_is_skipped_only_when_the_queue_moved_by_itself() {
+        let fixture = TestLibrary::new();
+        let tracks: Vec<_> = ["a.mp3", "b.mp3", "c.mp3"]
+            .iter()
+            .map(|name| fixture.track(name))
+            .collect();
+        let (mut app, audio, _) = App::for_test(AppConfig::default());
+        for track in &tracks {
+            app.tracks_by_id.insert(track.id, track.clone());
+        }
+        let ids: Vec<_> = tracks.iter().map(|track| track.id).collect();
+        let fail = |app: &mut App, audio: &Receiver<AudioCommand>| {
+            let (request_id, track_id) = loop {
+                if let AudioCommand::Open {
+                    request_id,
+                    playable,
+                    ..
+                } = audio.try_recv().unwrap()
+                {
+                    break (request_id, playable.track_id);
+                }
+            };
+            app.handle_source_failed(
+                DecodeError::Format("broken".into()),
+                request_id,
+                track_id,
+            );
+        };
+        // picked by hand: stays, with the reason shown
+        app.start_local_queue(ids.clone(), 1, true);
+        fail(&mut app, &audio);
+        assert_eq!(app.queue.position(), Some(1));
+        // reached at the end of the previous track: the next one plays
+        app.start_local_queue(ids.clone(), 0, true);
+        let (request_id, playing) = opened(&mut app, &audio);
+        audio.try_iter().for_each(drop);
+        app.handle_end_event(request_id, playing);
+        fail(&mut app, &audio);
+        assert_eq!(app.queue.position(), Some(2));
+        assert_eq!(opened(&mut app, &audio).1, ids[2]);
+        // nothing but broken files on repeat: gives up
+        app.config.repeat = RepeatMode::All;
+        app.handle_end_event(app.transport.active_open.unwrap().0, ids[2]);
+        for _ in 0..=MAX_SKIPS {
+            fail(&mut app, &audio);
+        }
+        assert!(
+            !audio
+                .try_iter()
+                .any(|command| matches!(command, AudioCommand::Open { .. }))
+        );
     }
 
     #[test]
