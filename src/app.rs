@@ -612,6 +612,40 @@ impl App {
         }
     }
 
+    /// `c`: back to the list with the playing track selected, wherever the
+    /// browsing or a search has wandered off to.
+    pub fn go_to_playing(&mut self) {
+        use crate::core::queue::QueueSource;
+        let Some(entry) = self.queue.current().cloned() else {
+            self.set_status("Nothing is playing");
+            return;
+        };
+        self.hitboxes.invalidate();
+        match entry.source {
+            QueueSource::SoundCloud(item) => {
+                self.switch_tab(SourceTab::SoundCloud);
+                self.show_split();
+                match self
+                    .sc
+                    .current_tracks()
+                    .and_then(|tracks| tracks.iter().position(|track| track.id == item.id))
+                {
+                    Some(index) => self.sc.selected = index,
+                    None => self.set_status("The playing track is not in this list"),
+                }
+            }
+            QueueSource::Local | QueueSource::ImportedLocal(_) => {
+                self.switch_tab(SourceTab::Local);
+                self.show_split();
+                let id = entry.track_id;
+                if !self.local_rows.iter().any(|row| row.track == Some(id)) {
+                    self.show_all_tracks();
+                }
+                self.select_track_in_list(id);
+            }
+        }
+    }
+
     pub fn toggle_pause(&mut self) {
         self.control_pause(None);
     }

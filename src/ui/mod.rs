@@ -249,6 +249,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from("  space             pause / resume"),
         Line::from("  ← / →             seek −10s / +10s (or click the bar)"),
         Line::from("  n / p             next / previous track"),
+        Line::from("  c                 jump to the playing track"),
         Line::from("  - / +  ([ / ])    volume −5% / +5%"),
         Line::from("  ↑ / ↓  (j / k)    navigate the list (and mouse wheel)"),
         Line::from("  / or .            search (esc to exit)"),

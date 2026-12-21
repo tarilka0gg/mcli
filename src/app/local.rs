@@ -328,6 +328,18 @@ impl App {
         }
     }
 
+    /// The whole library, no folder entered and no search.
+    pub(super) fn show_all_tracks(&mut self) {
+        self.local.navigation.clear();
+        self.local.imported.clear();
+        self.local.search[LocalView::Tracks.index()].clear();
+        if self.local.view == LocalView::Tracks {
+            self.reset_local_selection();
+        } else {
+            self.switch_local_view(LocalView::Tracks);
+        }
+    }
+
     fn reset_local_selection(&mut self) {
         self.selected_idx = 0;
         self.list_scroll = 0;
@@ -947,5 +959,27 @@ mod tests {
         app.drain_library_events();
         assert_eq!(app.visible_ids, [retained.id]);
         assert_eq!(fs::read(&cache).unwrap(), saved);
+    }
+
+    #[test]
+    fn jumping_to_the_playing_track_leaves_the_folder_and_search_it_is_not_in() {
+        let fixture = TestLibrary::new();
+        let playing = fixture.track("A/Playing.mp3");
+        let other = fixture.track("B/Other.mp3");
+        let (mut app, _, _) = App::for_test(AppConfig::default());
+        app.roots = vec![fixture.0.clone()];
+        for track in [&playing, &other] {
+            app.tracks_by_id.insert(track.id, track.clone());
+        }
+        app.reindex_library();
+        app.start_local_queue(vec![playing.id], 0, true);
+        app.switch_local_view(LocalView::Folders);
+        app.enter_local(LocalLocation::Folder(fixture.0.join("B")));
+        app.local.search_mut().set("other");
+        app.switch_tab(SourceTab::SoundCloud);
+        app.go_to_playing();
+        assert_eq!(app.active_tab, SourceTab::Local);
+        assert_eq!(app.local.view, LocalView::Tracks);
+        assert_eq!(app.local_rows[app.selected_idx].track, Some(playing.id));
     }
 }

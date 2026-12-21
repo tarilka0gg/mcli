@@ -101,6 +101,7 @@ music ~/Music    # a specific folder
 | `Space` | Play / pause |
 | `←` `→` | Seek 10 s |
 | `N` `P` | Next / previous |
+| `C` | Show the playing track in the list (leaves folders and search) |
 | `1` `2` | Local / SoundCloud |
 | `F1` `F4` | All tracks / folders as playlists (`F5` plays a whole folder) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
