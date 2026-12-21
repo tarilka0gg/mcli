@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "term-player"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-io",
  "audioadapter-buffers",
