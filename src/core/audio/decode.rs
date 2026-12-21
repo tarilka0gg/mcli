@@ -188,6 +188,13 @@ impl TrackDecoder {
             .clone();
 
         let src_rate = params.sample_rate.unwrap_or(44_100);
+        // A broken header can claim any rate; the resampler sizes its
+        // buffers by it (gigabytes for a damaged WAV), and 0 divides by zero.
+        if !(1_000..=768_000).contains(&src_rate) {
+            return Err(DecodeError::Format(format!(
+                "Broken file: impossible sample rate {src_rate} Hz"
+            )));
+        }
         let duration_ms = track
             .num_frames
             .map(|n| (n as u128 * 1000 / src_rate as u128) as u64)
@@ -644,4 +651,26 @@ mod tests {
         let tail = left[47_500..47_990].iter().fold(0.0f64, |m, s| m.max(s.abs()));
         assert!(tail > 0.4, "end of the tone missing: peak {tail}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_broken_sample_rate_is_refused_before_anything_is_sized_by_it() {
+    let dir = std::env::temp_dir().join(format!("mc-rate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for rate in [0u32, 999, 2_080_418_884, u32::MAX] {
+        let mut wav = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav.extend(rate.to_le_bytes());
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data\x08\0\0\0\0\0\0\0\0\0\0\0");
+        let path = dir.join(format!("{rate}.wav"));
+        std::fs::write(&path, wav).unwrap();
+        let playable = Playable {
+            track_id: 1,
+            source: TrackSource::Local(path),
+            duration_ms: None,
+        };
+        assert!(TrackDecoder::open(&playable, 48_000, 2).is_err(), "{rate}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
