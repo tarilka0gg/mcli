@@ -210,7 +210,10 @@ pub(crate) fn ensure_unfragmented(path: &Path) {
         return;
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let out = path.with_file_name(format!(".repack-{name}"));
+    // the player and the auto-save may repack one cache file at once
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let out = path.with_file_name(format!(".repack-{}-{serial}-{name}", std::process::id()));
     let ok = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
         .arg(path)
