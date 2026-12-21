@@ -2,10 +2,7 @@ use crate::core::audio::{BLOCK_FRAMES, MAX_CHANNELS, PcmBlock};
 use crate::core::stream::http_source::{HttpAudioError, HttpOpenOptions, RangeMediaSource};
 use crate::core::types::{Playable, SourceCapabilities, TrackId, TrackSource};
 use audioadapter_buffers::direct::SequentialSliceOfVecs;
-use rubato::{
-    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
-    WindowFunction,
-};
+use rubato::{Fft, FixedSync, Resampler};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::PathBuf;
@@ -83,8 +80,13 @@ pub struct TrackDecoder {
     // Interleaved f32 buffer in output sample rate ready to emit in BLOCK_FRAMES chunks
     out_queue: VecDeque<f32>,
 
-    resampler: Option<Async<f32>>,
+    resampler: Option<Fft<f32>>,
     resampler_in_chunk: usize,
+    /// Output frames still to drop: the resampler's delay, after a start or seek
+    resampler_skip: usize,
+    /// Real input frames fed and output frames kept since then (for the end)
+    resampled_in: u64,
+    resampled_out: u64,
     resampler_in_buf: Vec<Vec<f32>>,
     resampler_out_buf: Vec<Vec<f32>>,
 
@@ -201,18 +203,12 @@ impl TrackDecoder {
         let (resampler, resampler_in_chunk, resampler_in_buf, resampler_out_buf) = if src_rate
             != out_rate
         {
-            let chunk = 512usize;
-            let sinc_params = SincInterpolationParameters {
-                sinc_len: 128,
-                f_cutoff: 0.925,
-                interpolation: SincInterpolationType::Cubic,
-                oversampling_factor: 128,
-                window: WindowFunction::BlackmanHarris2,
-            };
-            let ratio = out_rate as f64 / src_rate as f64;
-            let r =
-                Async::<f32>::new_sinc(ratio, 1.0, &sinc_params, chunk, out_ch, FixedAsync::Input)
-                    .map_err(|e| format!("Resampler creation error: {e}"))?;
+            // A fixed ratio: the FFT resampler, a few times cheaper than an
+            // interpolated sinc for every output sample (which only a
+            // changing ratio needs), and as clean.
+            let r = Fft::<f32>::new(src_rate as usize, out_rate as usize, 1024, 1, out_ch, FixedSync::Input)
+                .map_err(|e| format!("Resampler creation error: {e}"))?;
+            let chunk = r.input_frames_next();
             let in_b = vec![vec![0.0f32; chunk]; out_ch];
             let out_frames_max = r.output_frames_max();
             let out_b = vec![vec![0.0f32; out_frames_max]; out_ch];
@@ -242,8 +238,11 @@ impl TrackDecoder {
             decode_scratch: Vec::with_capacity(8192),
             src_queue: VecDeque::with_capacity(8192),
             out_queue: VecDeque::with_capacity(8192),
+            resampler_skip: resampler.as_ref().map_or(0, |r| r.output_delay()),
             resampler,
             resampler_in_chunk,
+            resampled_in: 0,
+            resampled_out: 0,
             resampler_in_buf,
             resampler_out_buf,
             emitted_out_frames: 0,
@@ -298,7 +297,10 @@ impl TrackDecoder {
         self.out_queue.clear();
         if let Some(r) = self.resampler.as_mut() {
             r.reset();
+            self.resampler_skip = r.output_delay();
         }
+        self.resampled_in = 0;
+        self.resampled_out = 0;
         self.eof_reached = false;
         self.emitted_out_frames = 0;
         self.base_ms = clamped_ms;
@@ -443,76 +445,77 @@ impl TrackDecoder {
     }
 
     fn pump_resampler(&mut self) {
-        let Some(resampler) = self.resampler.as_mut() else {
-            return;
-        };
         let chunk = self.resampler_in_chunk;
         let ch = self.out_channels;
-
-        while self.src_queue.len() >= chunk * ch {
+        while self.resampler.is_some() && self.src_queue.len() >= chunk * ch {
             for f in 0..chunk {
                 for c in 0..ch {
                     self.resampler_in_buf[c][f] = self.src_queue.pop_front().unwrap_or(0.0);
                 }
             }
-            if let (Ok(in_adapter), Ok(mut out_adapter)) = (
-                SequentialSliceOfVecs::new(&self.resampler_in_buf, ch, chunk),
-                SequentialSliceOfVecs::new_mut(
-                    &mut self.resampler_out_buf,
-                    ch,
-                    resampler.output_frames_max(),
-                ),
-            ) {
-                if let Ok((_, out_frames)) =
-                    resampler.process_into_buffer(&in_adapter, &mut out_adapter, None)
-                {
-                    for f in 0..out_frames {
-                        for c in 0..ch {
-                            self.out_queue.push_back(self.resampler_out_buf[c][f]);
-                        }
-                    }
-                }
-            }
+            self.resampled_in += chunk as u64;
+            self.resample_chunk(usize::MAX);
         }
     }
 
-    fn flush_resampler(&mut self) {
+    /// Runs the input buffer through the resampler and queues what comes
+    /// out, past the delay, up to `limit` frames.
+    fn resample_chunk(&mut self, limit: usize) {
         let Some(resampler) = self.resampler.as_mut() else {
             return;
         };
-        let ch = self.out_channels;
-        let rem_frames = self.src_queue.len() / ch;
-        if rem_frames == 0 {
+        let (ch, chunk) = (self.out_channels, self.resampler_in_chunk);
+        let max = resampler.output_frames_max();
+        let (Ok(in_adapter), Ok(mut out_adapter)) = (
+            SequentialSliceOfVecs::new(&self.resampler_in_buf, ch, chunk),
+            SequentialSliceOfVecs::new_mut(&mut self.resampler_out_buf, ch, max),
+        ) else {
+            return;
+        };
+        let Ok((_, out_frames)) = resampler.process_into_buffer(&in_adapter, &mut out_adapter, None)
+        else {
+            return;
+        };
+        let skip = self.resampler_skip.min(out_frames);
+        self.resampler_skip -= skip;
+        let keep = (out_frames - skip).min(limit);
+        for f in skip..skip + keep {
+            for c in 0..ch {
+                self.out_queue.push_back(self.resampler_out_buf[c][f]);
+            }
+        }
+        self.resampled_out += keep as u64;
+    }
+
+    /// At the end: the last input frames, then silence until all of the
+    /// real input has come out of the resampler's delay.
+    fn flush_resampler(&mut self) {
+        if self.resampler.is_none() {
             return;
         }
-        let chunk = self.resampler_in_chunk;
+        let ch = self.out_channels;
+        let rem = (self.src_queue.len() / ch).min(self.resampler_in_chunk);
         for c in 0..ch {
             self.resampler_in_buf[c].fill(0.0);
         }
-        for f in 0..rem_frames.min(chunk) {
+        for f in 0..rem {
             for c in 0..ch {
                 self.resampler_in_buf[c][f] = self.src_queue.pop_front().unwrap_or(0.0);
             }
         }
-        if let (Ok(in_adapter), Ok(mut out_adapter)) = (
-            SequentialSliceOfVecs::new(&self.resampler_in_buf, ch, chunk),
-            SequentialSliceOfVecs::new_mut(
-                &mut self.resampler_out_buf,
-                ch,
-                resampler.output_frames_max(),
-            ),
-        ) {
-            if let Ok((_, out_frames)) =
-                resampler.process_into_buffer(&in_adapter, &mut out_adapter, None)
-            {
-                let expected = ((rem_frames as f64) * (self.out_rate as f64 / self.src_rate as f64))
-                    .ceil() as usize;
-                for f in 0..out_frames.min(expected) {
-                    for c in 0..ch {
-                        self.out_queue.push_back(self.resampler_out_buf[c][f]);
-                    }
+        self.src_queue.clear();
+        self.resampled_in += rem as u64;
+        let want = (self.resampled_in as u128 * self.out_rate as u128).div_ceil(self.src_rate as u128) as u64;
+        for round in 0..16 {
+            if self.resampled_out >= want {
+                break;
+            }
+            if round == 1 {
+                for c in 0..ch {
+                    self.resampler_in_buf[c].fill(0.0);
                 }
             }
+            self.resample_chunk((want - self.resampled_out) as usize);
         }
     }
 }
@@ -577,5 +580,68 @@ mod tests {
             }
         }
         assert!(tested > 0, "No supported tracks in MUSIC_CLI_TEST_LIBRARY");
+    }
+
+    /// 44.1 kHz in, 48 kHz out: 0.5 s of silence, then a 1 kHz tone to 1.0 s.
+    /// The tone starts where it should (no delay from the resampler), the end
+    /// is all there, and the tone itself is clean.
+    #[test]
+    fn resampling_keeps_time_and_tone() {
+        let (rate, frames) = (44_100u32, 44_100usize);
+        let size = (frames * 4) as u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + size).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 4).to_le_bytes());
+        wav.extend(4u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(size.to_le_bytes());
+        let tone = |t: f64| if t < 0.5 { 0.0 } else { (2.0 * std::f64::consts::PI * 1000.0 * (t - 0.5)).sin() * 0.5 };
+        for f in 0..frames {
+            let v = (tone(f as f64 / f64::from(rate)) * 32767.0).round() as i16;
+            wav.extend(v.to_le_bytes());
+            wav.extend(v.to_le_bytes());
+        }
+        let path = std::env::temp_dir().join(format!("music-cli-resample-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        let playable = Playable { track_id: 1, source: TrackSource::Local(path.clone()), duration_ms: Some(1000) };
+        let mut decoder = TrackDecoder::open(&playable, 48_000, 2).unwrap();
+        let mut out = Vec::new();
+        loop {
+            match decoder.next_block(1) {
+                DecodeStep::Block(b) => out.extend_from_slice(&b.samples[..b.valid_frames * 2]),
+                DecodeStep::Eof => break,
+                DecodeStep::Error(e) => panic!("{e}"),
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        let left: Vec<f64> = out.iter().step_by(2).map(|&s| f64::from(s)).collect();
+        assert!((left.len() as i64 - 48_000).abs() <= 2, "{} frames out", left.len());
+        let start = left.iter().position(|s| s.abs() > 0.05).unwrap();
+        assert!((start as i64 - 24_001).abs() <= 3, "tone starts at frame {start}");
+        // steady part, away from both edges: against the ideal tone
+        // the steady part, away from both edges, against the ideal tone at
+        // the best alignment within a sample (the FFT resampler's filter
+        // centre falls between output samples: ~0.5 of one, 11 us)
+        let fit = |d: f64| {
+            let (mut err, mut sig) = (0.0, 0.0);
+            for (i, &s) in left.iter().enumerate().take(47_000).skip(26_000) {
+                let want = tone((i as f64 + d) / 48_000.0);
+                err += (s - want).powi(2);
+                sig += want * want;
+            }
+            10.0 * (sig / err).log10()
+        };
+        let snr = (-64..=64).map(|k| fit(f64::from(k) / 64.0)).fold(f64::MIN, f64::max);
+        assert!(snr > 60.0, "tone vs ideal: {snr:.1} dB");
+        // the last of the tone is not cut off
+        let tail = left[47_500..47_990].iter().fold(0.0f64, |m, s| m.max(s.abs()));
+        assert!(tail > 0.4, "end of the tone missing: peak {tail}");
     }
 }

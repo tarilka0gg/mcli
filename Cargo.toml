@@ -20,7 +20,7 @@ symphonia = { version = "=0.6.1", default-features = false, features = [
     "id3v2",
 ] }
 symphonia-opus = { version = "=0.1.3", default-features = false }
-rubato = { version = "=1.0.1", default-features = false }
+rubato = { version = "=1.0.1", default-features = false, features = ["fft_resampler"] }
 audioadapter-buffers = "=2.0.0"
 
 # Concurrency & lock-free buffers
