@@ -285,6 +285,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_name_that_is_not_utf8_is_shown_and_does_not_lose_the_cache() {
+        use std::os::unix::ffi::OsStrExt;
+        let fixture = TestLibrary::new();
+        let plain = fixture.track("plain.mp3");
+        let odd_path = fixture
+            .0
+            .join(std::ffi::OsStr::from_bytes(b"caf\xe9.mp3"));
+        fs::write(&odd_path, b"").unwrap();
+        let odd = inspect_file(&odd_path, &HashMap::new()).unwrap();
+        assert_eq!(odd.title, "caf\u{fffd}");
+        let cache = fixture.0.join("library_cache.json");
+        save_cache_at(&cache, [plain.clone(), odd]);
+        let loaded = load_cache(&cache);
+        assert_eq!(loaded.tracks.len(), 1);
+        let TrackSource::Local(path) = &plain.source else {
+            unreachable!()
+        };
+        assert!(loaded.tracks.contains_key(path));
+    }
+
+    #[test]
     fn scanner_discovers_empty_directories_and_playlists_and_skips_cyclic_links() {
         let fixture = TestLibrary::new();
         let root = fixture.0.join("music");
@@ -402,9 +424,14 @@ fn load_cache(path: &Path) -> LibraryCache {
 }
 
 pub(crate) fn save_cache_at(path: &Path, tracks: impl IntoIterator<Item = TrackMeta>) {
+    // JSON holds no other names: one such file must not cost everyone the
+    // cache, so it is just read again next time.
     let file = LibraryCacheFile {
         version: CACHE_VERSION,
-        tracks: tracks.into_iter().collect(),
+        tracks: tracks
+            .into_iter()
+            .filter(|track| !matches!(&track.source, TrackSource::Local(path) if path.to_str().is_none()))
+            .collect(),
     };
     if let Ok(bytes) = serde_json::to_vec(&file) {
         let _ = atomic_write(path, &bytes);
@@ -551,9 +578,7 @@ fn inspect_cached(
 
     let file_name = path
         .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unknown")
-        .to_string();
+        .map_or_else(|| "Unknown".into(), |s| s.to_string_lossy().into_owned());
 
     let ext = path
         .extension()
