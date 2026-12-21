@@ -444,7 +444,16 @@ fn run_control_loop(
         }
 
         // The output ring holds ~0.5 s; commands wake the loop immediately anyway.
-        let poll_timeout = if current.is_some() && playing {
+        // While a track plays on with the ring full, the device takes it in
+        // periods (85 ms at 4096 frames): sleep until ~200 ms of it is left
+        // (at most 100 ms) instead of looking every 10 ms, 9 times in 10 for
+        // nothing. Near a track's end (end_queued) the end is still noticed
+        // within 10 ms.
+        let poll_timeout = if current.is_some() && playing && !end_queued {
+            let buffered_ms = prod.occupied_len() as u64 * BLOCK_FRAMES as u64 * 1000
+                / u64::from(out_info.sample_rate.max(1));
+            Duration::from_millis(buffered_ms.saturating_sub(200).clamp(10, 100))
+        } else if current.is_some() && playing {
             Duration::from_millis(10)
         } else if output_stopped {
             Duration::from_secs(1)
