@@ -3,7 +3,7 @@
 //! rotation as the text, so the two layers line up; underlay turns the samples into
 //! half-size ASCII at the terminal's own pixel size.
 
-use crate::core::art::{CoverTexture, linear_to_rgb, sample_cells};
+use crate::core::art::{CellGeometry, CoverTexture, linear_to_rgb, sample_cells};
 use crate::core::types::{ArtLayer, CoverMode};
 use image::RgbaImage;
 use underlay::{Options, Samples, Style};
@@ -36,6 +36,7 @@ pub fn build(req: &LayerRequest) -> RgbaImage {
         req.mode,
         req.angle,
         0.95,
+        CellGeometry::TEXT_ASPECT,
         &mut points,
     );
     let width = req.cols * per_x;
@@ -77,7 +78,10 @@ fn fine(req: &LayerRequest, scale: f32) -> RgbaImage {
     };
     let (per_x, per_y) = Samples::PER_CELL;
     let mut points = Vec::new();
-    sample_cells(req.texture, cols, rows, per_x, per_y, req.mode, req.angle, 0.95, &mut points);
+    // no text lies over it: its grid is the fine cells' own shape (2 x 5
+    // pixels at a 12 x 27 cell, where 1:2 made the cover a quarter too tall)
+    let aspect = f32::from(fine_cell.0) / f32::from(fine_cell.1);
+    sample_cells(req.texture, cols, rows, per_x, per_y, req.mode, req.angle, 0.95, aspect, &mut points);
     let width = cols * per_x;
     let samples = Samples::from_fn(cols, rows, |x, y| {
         let (linear, coverage) = points[y * width + x];
