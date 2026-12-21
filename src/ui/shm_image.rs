@@ -22,18 +22,48 @@ pub fn name() -> String {
 #[cfg(unix)]
 pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
     use rustix::{fs, shm};
-    use std::io::Write;
     let fd = shm::open(
         name,
         shm::OFlags::CREATE | shm::OFlags::EXCL | shm::OFlags::RDWR,
         fs::Mode::RUSR | fs::Mode::WUSR,
     )?;
-    fs::ftruncate(&fd, bytes.len() as u64)?;
-    let written = std::fs::File::from(fd).write_all(bytes);
+    let written = fs::ftruncate(&fd, bytes.len() as u64)
+        .map_err(io::Error::from)
+        .and_then(|()| copy_in(fd, bytes));
     if written.is_err() {
         unlink(name);
     }
     written
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn copy_in(fd: std::os::fd::OwnedFd, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    std::fs::File::from(fd).write_all(bytes)
+}
+
+/// macOS has no write() to shared memory, only a mapping of it.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+fn copy_in(fd: std::os::fd::OwnedFd, bytes: &[u8]) -> io::Result<()> {
+    use rustix::mm;
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: a fresh mapping of our own new object, as long as `bytes`,
+    // written once and unmapped here.
+    unsafe {
+        let map = mm::mmap(
+            std::ptr::null_mut(),
+            bytes.len(),
+            mm::ProtFlags::READ | mm::ProtFlags::WRITE,
+            mm::MapFlags::SHARED,
+            &fd,
+            0,
+        )?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), map.cast::<u8>(), bytes.len());
+        mm::munmap(map, bytes.len())?;
+    }
+    Ok(())
 }
 
 /// Remove an object the terminal may not have taken; a missing one is fine.
@@ -67,14 +97,16 @@ mod tests {
             rustix::fs::Mode::empty(),
         )
         .unwrap();
-        assert_eq!(
-            std::fs::read(format!("/proc/self/fd/{}", {
-                use std::os::fd::AsRawFd;
-                fd.as_raw_fd()
-            }))
-            .unwrap(),
-            b"abc"
-        );
+        // mapped, as the terminal reads it
+        let held = unsafe {
+            use rustix::mm;
+            let (prot, flags) = (mm::ProtFlags::READ, mm::MapFlags::SHARED);
+            let map = mm::mmap(std::ptr::null_mut(), 3, prot, flags, &fd, 0).unwrap();
+            let held = std::slice::from_raw_parts(map.cast::<u8>(), 3).to_vec();
+            mm::munmap(map, 3).unwrap();
+            held
+        };
+        assert_eq!(held, b"abc");
         super::unlink(&name);
         assert!(super::write(&name, b"x").is_ok(), "name is free again");
         super::unlink(&name);
