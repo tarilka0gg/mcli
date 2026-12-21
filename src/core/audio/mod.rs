@@ -426,7 +426,8 @@ fn run_control_loop(
         let mut pending_vol: Option<f32> = None;
         let mut should_exit = false;
 
-        let mut output_stopped = false;
+        // no device is as quiet as a stopped one
+        let mut output_stopped = output.is_none();
         if let Some(active) = output.as_ref() {
             if !shared.paused.load(Ordering::Acquire) {
                 silent_since = None;
@@ -461,7 +462,7 @@ fn run_control_loop(
             Duration::from_millis(15)
         };
 
-        let first_cmd = if pending_transition.is_some() {
+        let first_cmd = if pending_transition.is_some() && !shared.paused.load(Ordering::Acquire) {
             cmd_rx.recv_timeout(Duration::from_millis(1)).ok()
         } else if current.is_some() && playing && !end_queued && prod.vacant_len() > 4 {
             cmd_rx.try_recv().ok()
@@ -506,6 +507,26 @@ fn run_control_loop(
             && let Some(reason) = output.as_ref().and_then(ActiveOutput::take_failure)
         {
             cmds.push(AudioCommand::RecoverOutput(reason));
+        }
+
+        // Play pressed with no device left: try the system output again
+        // (a headset that has reconnected), unless a device was picked.
+        if output.is_none()
+            && cmds.iter().any(|cmd| {
+                matches!(
+                    cmd,
+                    AudioCommand::SetPaused(false) | AudioCommand::Open { autoplay: true, .. }
+                )
+            })
+            && !cmds.iter().any(|cmd| {
+                matches!(
+                    cmd,
+                    AudioCommand::SetDevice { .. } | AudioCommand::RecoverOutput(_)
+                )
+            })
+        {
+            last_recovery = None;
+            cmds.insert(0, AudioCommand::RecoverOutput("Audio output is back".into()));
         }
 
         for cmd in cmds {
@@ -1336,6 +1357,70 @@ mod tests {
             worker.join().unwrap();
         }
 
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn play_brings_a_lost_output_back_once_a_device_is_there_again() {
+        let path = std::env::temp_dir().join(format!("music-cli-back-{}.wav", std::process::id()));
+        std::fs::write(&path, wave_fixture()).unwrap();
+        let (cmd_tx, cmd_rx) = bounded(8);
+        let (evt_tx, evt_rx) = bounded(16);
+        let (failure_tx, failure_rx) = bounded(1);
+        let shared = Arc::new(OutputSharedState::new(0.0));
+        let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
+        let present = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
+        let ActiveOutput::Simulated(_, errors) = &mut initial.output else {
+            unreachable!()
+        };
+        *errors = Some(failure_rx);
+        let worker = std::thread::spawn({
+            let (shared, meta, present) = (shared.clone(), meta.clone(), present.clone());
+            move || {
+                run_control_loop(
+                    cmd_rx,
+                    evt_tx,
+                    initial.pcm,
+                    initial.output,
+                    shared,
+                    meta,
+                    move |device, mode, shared| {
+                        if !present.load(Ordering::Acquire) {
+                            return Err("no system output".into());
+                        }
+                        simulated_output(device, mode, shared)
+                    },
+                );
+            }
+        });
+        cmd_tx
+            .send(AudioCommand::Open {
+                playable: Playable {
+                    track_id: 7,
+                    source: TrackSource::Local(path.clone()),
+                    duration_ms: None,
+                },
+                autoplay: true,
+                resume_ms: Some(1200),
+                request_id: 9,
+                stream_open: None,
+            })
+            .unwrap();
+        wait_for_state(&meta, TransportState::Playing);
+        failure_tx.send("headset gone".into()).unwrap();
+        wait_for_state(&meta, TransportState::Paused);
+        present.store(true, Ordering::Release);
+        cmd_tx.send(AudioCommand::SetPaused(false)).unwrap();
+        wait_for_state(&meta, TransportState::Playing);
+        assert_eq!(shared.position_ms.load(Ordering::Acquire), 1200);
+        assert!(
+            evt_rx
+                .try_iter()
+                .any(|event| matches!(event, AudioEvent::OutputRecovered { .. }))
+        );
+        cmd_tx.send(AudioCommand::Shutdown).unwrap();
+        worker.join().unwrap();
         std::fs::remove_file(path).unwrap();
     }
 
