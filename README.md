@@ -92,7 +92,7 @@ ctl.!default { type pipewire }
 ## Use
 
 ```sh
-music            # last folder, or ~/Music
+music            # last folder; first run: the current folder if it has music, else ~/Music
 music ~/Music    # a specific folder
 ```
 

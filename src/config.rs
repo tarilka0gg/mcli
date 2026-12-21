@@ -381,10 +381,15 @@ pub enum StartupLibrary {
 }
 
 pub fn resolve_startup_library(cli_paths: &[PathBuf], cfg: &AppConfig) -> StartupLibrary {
+    // The home folder is where a terminal opens, not a chosen music folder.
+    let home = std::env::home_dir();
+    let cwd = std::env::current_dir()
+        .ok()
+        .filter(|cwd| home.as_ref() != Some(cwd));
     resolve_startup_library_at(
         cli_paths,
         cfg,
-        std::env::current_dir().ok().as_deref(),
+        cwd.as_deref(),
         default_music_dir().as_deref(),
     )
 }
@@ -472,7 +477,9 @@ fn resolve_startup_library_at(
             Err(message) => StartupLibrary::NeedsPicker(Some(message)),
         };
     }
+    // A folder that holds the Music folder (/, /home) is not one either.
     if let Some(cwd) = cwd
+        && default_music.is_none_or(|music| music == cwd || !music.starts_with(cwd))
         && dir_contains_audio(cwd) == AudioProbe::Found
         && let Ok(roots) = normalize_roots(&[cwd])
     {
@@ -738,6 +745,22 @@ mod tests {
             StartupLibrary::Ready {
                 roots: vec![expected_path(&dir.0)],
                 origin: LibraryOrigin::Saved,
+            }
+        );
+    }
+
+    #[test]
+    fn a_folder_above_the_music_folder_is_not_taken_for_the_library() {
+        let dir = TestDir::new();
+        let music = dir.0.join("Music");
+        fs::create_dir_all(dir.0.join("Downloads")).unwrap();
+        fs::create_dir_all(&music).unwrap();
+        fs::write(dir.0.join("Downloads").join("voice.ogg"), b"").unwrap();
+        assert_eq!(
+            resolve_startup_library_at(&[], &AppConfig::default(), Some(&dir.0), Some(&music)),
+            StartupLibrary::Ready {
+                roots: vec![expected_path(&music)],
+                origin: LibraryOrigin::DefaultMusic,
             }
         );
     }
