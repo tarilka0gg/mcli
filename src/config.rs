@@ -761,6 +761,11 @@ mod tests {
             resolve_startup_library_at(&[], &cfg, Some(&cwd), None),
             StartupLibrary::NeedsPicker(None)
         ));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn music_folder_is_read_from_user_dirs() {
         let home = Path::new("/home/someone");
         assert_eq!(
             xdg_music_dir("# comment\nXDG_MUSIC_DIR=\"$HOME/Audio\"\n", home),
