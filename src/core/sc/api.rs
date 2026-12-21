@@ -402,11 +402,15 @@ impl ScApi {
 
     /// Streams a resolved audio URL into `path`.
     pub fn download_to_file(&self, url: &str, path: &Path) -> Result<(), String> {
+        // A whole track, maybe an hour long, on a slow line: the 45 s limit
+        // of the other requests would cut it off.
         let mut response = self
             .agent
             .get(url)
             .config()
             .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30 * 60)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
             .build()
             .call()
             .map_err(|_| "SoundCloud is unreachable. Check your internet or VPN".to_string())?;
