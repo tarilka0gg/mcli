@@ -8,7 +8,10 @@
 //! - a gap on the same row is skipped with a short "cursor forward" instead of
 //!   an absolute move;
 //! - the terminal size is cached until a resize event, instead of being
-//!   queried (open /dev/tty + ioctl + close) on every frame.
+//!   queried (open /dev/tty + ioctl + close) on every frame;
+//! - a frame where nothing changed writes nothing (the stock one sends the
+//!   colour resets and "hide cursor" every frame: 30 writes a second that
+//!   wake the terminal for nothing while a still cover plays).
 
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, IntoCrossterm, WindowSize};
 use ratatui::buffer::Cell;
@@ -25,6 +28,8 @@ use std::io::{self, Write};
 pub struct LeanBackend<W: Write> {
     inner: CrosstermBackend<W>,
     size: StdCell<Option<Size>>,
+    /// The cursor is known to be hidden (false: unknown or shown).
+    hidden: bool,
 }
 
 impl<W: Write> LeanBackend<W> {
@@ -32,12 +37,14 @@ impl<W: Write> LeanBackend<W> {
         Self {
             inner: CrosstermBackend::new(writer),
             size: StdCell::new(None),
+            hidden: false,
         }
     }
 
     /// Call on a resize event so the next frame reads the new size.
-    pub fn forget_size(&self) {
+    pub fn forget_size(&mut self) {
         self.size.set(None);
+        self.hidden = false;
     }
 }
 
@@ -70,6 +77,10 @@ impl<W: Write> Backend for LeanBackend<W> {
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
+        let mut content = content.peekable();
+        if content.peek().is_none() {
+            return Ok(());
+        }
         let w = &mut self.inner;
         // None = unknown terminal state, forces the next value to be written.
         let mut fg: Option<Color> = None;
@@ -123,10 +134,16 @@ impl<W: Write> Backend for LeanBackend<W> {
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        self.inner.hide_cursor()
+        if self.hidden {
+            return Ok(());
+        }
+        self.inner.hide_cursor()?;
+        self.hidden = true;
+        Ok(())
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
+        self.hidden = false;
         self.inner.show_cursor()
     }
 
@@ -139,6 +156,7 @@ impl<W: Write> Backend for LeanBackend<W> {
     }
 
     fn clear(&mut self) -> io::Result<()> {
+        self.hidden = false;
         self.inner.clear()
     }
 
