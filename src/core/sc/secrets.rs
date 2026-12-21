@@ -32,11 +32,11 @@ impl ScSecretStore {
         Self(directory.join("sc-session"))
     }
 
-    /// Held while the login is renewed: the refresh token works only once.
     pub fn path(&self) -> &Path {
         &self.0
     }
 
+    /// Held while the login is renewed: the refresh token works only once.
     pub fn lock(&self) -> io::Result<fs::File> {
         let lock = fs::OpenOptions::new()
             .create(true)
