@@ -8,9 +8,10 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn now() -> u64 {
     SystemTime::now()
@@ -35,6 +36,12 @@ struct Server {
     /// The one refresh token that still works.
     refresh: Mutex<String>,
     renewals: AtomicUsize,
+    /// No network: connections are closed unanswered.
+    down: AtomicBool,
+    /// `/me` answers 500.
+    no_profile: AtomicBool,
+    /// Holds the next renewal back: says it has arrived, then waits.
+    gate: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 struct Fake {
@@ -61,7 +68,7 @@ impl Fake {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let server = server.clone();
-                std::thread::spawn(move || serve(stream, &server, lifetime, tag));
+                std::thread::spawn(move || answer(stream, &server, lifetime, tag));
             }
         });
         Self { state, url, dir }
@@ -112,7 +119,7 @@ fn set_writable(dir: &Path, writable: bool) {
     }
 }
 
-fn serve(stream: std::net::TcpStream, server: &Server, lifetime: i64, tag: usize) {
+fn answer(stream: std::net::TcpStream, server: &Server, lifetime: i64, tag: usize) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     reader.read_line(&mut first).unwrap_or(0);
@@ -132,6 +139,15 @@ fn serve(stream: std::net::TcpStream, server: &Server, lifetime: i64, tag: usize
     }
     let mut body = vec![0; length];
     let _ = reader.read_exact(&mut body);
+    if server.down.load(Ordering::SeqCst) {
+        return;
+    }
+    if first.starts_with("POST /oauth/token")
+        && let Some((arrived, release)) = server.gate.lock().unwrap().take()
+    {
+        let _ = arrived.send(());
+        let _ = release.recv_timeout(Duration::from_millis(300));
+    }
     let (status, reply) = if first.starts_with("POST /oauth/token") {
         let body = String::from_utf8_lossy(&body);
         let mut valid = server.refresh.lock().unwrap();
@@ -147,6 +163,8 @@ fn serve(stream: std::net::TcpStream, server: &Server, lifetime: i64, tag: usize
         } else {
             ("400 Bad Request", r#"{"error":"invalid_grant"}"#.into())
         }
+    } else if server.no_profile.load(Ordering::SeqCst) {
+        ("500 Internal Server Error", "{}".into())
     } else if auth
         .strip_prefix("OAuth ")
         .is_some_and(|t| server.good.lock().unwrap().contains(t))
@@ -269,4 +287,101 @@ fn offline_leaves_the_stored_login_alone() {
     assert!(error != session::EXPIRED);
     let stored = fake.store().load().unwrap().unwrap();
     assert_eq!((stored.token, stored.refresh_token.as_deref()), (old, Some("r0")));
+}
+
+/// The worker itself, on the fake server.
+fn worker(fake: &Fake) -> (Sender<ScRequest>, Receiver<ScResponse>) {
+    let (requests, req_rx) = unbounded();
+    let (res_tx, responses) = unbounded();
+    let (store, mut api) = (fake.store(), fake.api(None));
+    api.token_url = format!("{}/oauth/token", fake.url);
+    std::thread::spawn(move || serve(store, api, req_rx, res_tx));
+    (requests, responses)
+}
+
+fn restored(responses: &Receiver<ScResponse>) -> Option<ScUser> {
+    match responses.recv_timeout(Duration::from_secs(5)).unwrap() {
+        ScResponse::SessionRestored(user) => user,
+        _ => panic!("expected the session"),
+    }
+}
+
+/// A stored login whose profile was never fetched.
+fn keep_nameless(fake: &Fake, token: &str) {
+    fake.store()
+        .save(&StoredScSession {
+            token: token.into(),
+            refresh_token: Some("r0".into()),
+            user_id: None,
+            username: None,
+        })
+        .unwrap();
+}
+
+#[test]
+fn starting_offline_stays_signed_in_and_recovers_with_the_network() {
+    let fake = Fake::new(86_400);
+    *fake.state.refresh.lock().unwrap() = "r0".into();
+    fake.state.down.store(true, Ordering::SeqCst);
+    keep_nameless(&fake, &jwt(now() - 100, "old"));
+    let (requests, responses) = worker(&fake);
+    requests.send(ScRequest::LoadSession).unwrap();
+    let user = restored(&responses).expect("not shown as signed out");
+    assert_eq!(user.username, OFFLINE_NAME);
+    // several attempts fail quietly
+    assert!(responses.recv_timeout(Duration::from_millis(200)).is_err());
+    fake.state.down.store(false, Ordering::SeqCst);
+    assert_eq!(restored(&responses).unwrap().username, "new");
+    let stored = fake.store().load().unwrap().unwrap();
+    assert_eq!(stored.user_id.as_deref(), Some("7"));
+    // the renewal made on the way is what stays, not the spent pair
+    assert_eq!(stored.refresh_token.as_deref(), Some("r1"));
+}
+
+#[test]
+fn a_login_soundcloud_refuses_is_shown_as_signed_out() {
+    let fake = Fake::new(86_400);
+    *fake.state.refresh.lock().unwrap() = "another".into();
+    keep_nameless(&fake, &jwt(now() - 100, "old"));
+    let (requests, responses) = worker(&fake);
+    requests.send(ScRequest::LoadSession).unwrap();
+    assert!(restored(&responses).is_none());
+}
+
+#[test]
+fn a_renewed_pair_signs_in_even_when_the_profile_cannot_be_fetched() {
+    let fake = Fake::new(86_400);
+    *fake.state.refresh.lock().unwrap() = "r0".into();
+    fake.state.no_profile.store(true, Ordering::SeqCst);
+    let (requests, responses) = worker(&fake);
+    let token = format!("{} r0", jwt(now() - 100, "old"));
+    requests.send(ScRequest::SignInWithToken { token }).unwrap();
+    let ScResponse::SignedIn(user) = responses.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected to be signed in")
+    };
+    assert_eq!(user.username, OFFLINE_NAME);
+    fake.state.no_profile.store(false, Ordering::SeqCst);
+    assert_eq!(restored(&responses).unwrap().username, "new");
+}
+
+#[test]
+fn signing_out_during_a_renewal_is_not_undone_by_it() {
+    let fake = Fake::new(86_400);
+    *fake.state.refresh.lock().unwrap() = "r0".into();
+    let old = jwt(now() - 100, "old");
+    fake.keep(&old, "r0");
+    let (arrived_tx, arrived) = unbounded();
+    let (release, release_rx) = unbounded();
+    *fake.state.gate.lock().unwrap() = Some((arrived_tx, release_rx));
+    std::thread::scope(|scope| {
+        let mut api = fake.api(Some(old));
+        scope.spawn(move || api.me());
+        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        // the server holds the reply until the sign-out returns, or, when the
+        // sign-out rightly waits for the renewal, for 300 ms
+        fake.store().clear().unwrap();
+        let _ = release.send(());
+    });
+    assert_eq!(fake.renewals(), 1);
+    assert!(fake.store().load().unwrap().is_none());
 }

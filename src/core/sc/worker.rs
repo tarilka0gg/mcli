@@ -2,8 +2,9 @@ use super::api::{ResolvedScAudio, ScApi};
 use super::model::{ScPlaylist, ScTrackItem, ScUser};
 use super::secrets::{ScSecretStore, StoredScSession};
 use crate::core::types::RequestId;
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub enum ScRequest {
     LoadSession,
@@ -80,29 +81,102 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
     let store = ScSecretStore::new(&config_dir);
     let mut api = ScApi::new(config_dir.join("sc-cache"), None);
     api.set_store(store.clone());
+    serve(store, api, req_rx, res_tx);
+}
 
-    while let Ok(request) = req_rx.recv() {
+/// How soon a profile that could not be fetched is asked for again; doubles
+/// up to a minute.
+const RETRY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
+const RETRY_MAX: Duration = Duration::from_secs(60);
+const OFFLINE_NAME: &str = "SoundCloud user (offline)";
+
+/// Signed in, profile not fetched yet.
+fn offline_user(username: Option<String>) -> ScUser {
+    ScUser {
+        id: String::new(),
+        username: username.unwrap_or_else(|| OFFLINE_NAME.into()),
+    }
+}
+
+/// The stored login's user. Fetching it may renew the token, so the names are
+/// added to what the store holds afterwards, never to what it held before.
+fn fetch_user(store: &ScSecretStore, api: &mut ScApi) -> Result<ScUser, String> {
+    let user = api.me()?;
+    if let Ok(_lock) = store.lock()
+        && let Ok(Some(stored)) = store.load()
+    {
+        let _ = store.save(&StoredScSession {
+            user_id: Some(user.id.clone()),
+            username: Some(user.username.clone()),
+            ..stored
+        });
+    }
+    Ok(user)
+}
+
+fn serve(
+    store: ScSecretStore,
+    mut api: ScApi,
+    req_rx: Receiver<ScRequest>,
+    res_tx: Sender<ScResponse>,
+) {
+    // when to ask for the profile again, and the wait after that
+    let mut retry: Option<(Instant, Duration)> = None;
+    loop {
+        let request = match retry {
+            None => match req_rx.recv() {
+                Ok(request) => request,
+                Err(_) => break,
+            },
+            Some((at, wait)) => match req_rx.recv_deadline(at) {
+                Ok(request) => request,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    // signed out elsewhere meanwhile: nothing left to ask about
+                    if matches!(store.load(), Ok(None)) {
+                        retry = None;
+                        let _ = res_tx.send(ScResponse::SessionRestored(None));
+                        continue;
+                    }
+                    match fetch_user(&store, &mut api) {
+                        Ok(user) => {
+                            retry = None;
+                            let _ = res_tx.send(ScResponse::SessionRestored(Some(user)));
+                        }
+                        Err(err) if err == super::session::EXPIRED => {
+                            retry = None;
+                            let _ = res_tx.send(ScResponse::SessionRestored(None));
+                            let _ = res_tx.send(ScResponse::AuthError(err));
+                        }
+                        Err(_) => {
+                            retry = Some((Instant::now() + wait, (wait * 2).min(RETRY_MAX)));
+                        }
+                    }
+                    continue;
+                }
+            },
+        };
         match request {
             ScRequest::LoadSession => match store.load() {
                 Ok(Some(stored)) if !stored.token.trim().is_empty() => {
-                    api.set_token(Some(stored.token.clone()), stored.user_id.clone());
-                    let user = stored.user_id.map(|id| ScUser {
-                        id,
-                        username: stored.username.unwrap_or_else(|| "SoundCloud user".into()),
-                    });
-                    if user.is_some() {
-                        let _ = res_tx.send(ScResponse::SessionRestored(user));
-                    } else if let Ok(fetched) = api.me() {
-                        let _ = store.save(&StoredScSession {
-                            token: stored.token,
-                            refresh_token: stored.refresh_token,
-                            user_id: Some(fetched.id.clone()),
-                            username: Some(fetched.username.clone()),
-                        });
-                        let _ = res_tx.send(ScResponse::SessionRestored(Some(fetched)));
-                    } else {
-                        let _ = res_tx.send(ScResponse::SessionRestored(None));
-                    }
+                    api.set_token(Some(stored.token), stored.user_id.clone());
+                    let user = match stored.user_id {
+                        Some(id) => Some(ScUser {
+                            id,
+                            username: stored.username.unwrap_or_else(|| "SoundCloud user".into()),
+                        }),
+                        // Only a login SoundCloud has refused counts as none:
+                        // no network is no reason to look signed out.
+                        None => match fetch_user(&store, &mut api) {
+                            Ok(user) => Some(user),
+                            Err(err) if err == super::session::EXPIRED => None,
+                            Err(_) => {
+                                retry = Some((Instant::now() + RETRY, RETRY * 2));
+                                Some(offline_user(stored.username))
+                            }
+                        },
+                    };
+                    let _ = res_tx.send(ScResponse::SessionRestored(user));
                 }
                 _ => {
                     let _ = res_tx.send(ScResponse::SessionRestored(None));
@@ -110,11 +184,18 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
             },
             ScRequest::SignInWithToken { token } => {
                 let _ = res_tx.send(match sign_in(&store, &mut api, &token) {
-                    Ok(user) => ScResponse::SignedIn(user),
+                    Ok(user) => {
+                        retry = user
+                            .id
+                            .is_empty()
+                            .then(|| (Instant::now() + RETRY, RETRY * 2));
+                        ScResponse::SignedIn(user)
+                    }
                     Err(message) => ScResponse::AuthError(message),
                 });
             }
             ScRequest::SignOut => {
+                retry = None;
                 api.set_token(None, None);
                 let _ = store.clear();
                 let _ = res_tx.send(ScResponse::SignedOut);
@@ -176,6 +257,7 @@ pub(super) fn sign_in(
     let mut probe = api.probe();
     let mut last_err = String::new();
     let mut signed_in = None;
+    let mut renewed_without_profile = false;
     for candidate in super::api::token_candidates(&cleaned) {
         probe.set_token(Some(candidate.clone()), None);
         match probe.me() {
@@ -196,7 +278,9 @@ pub(super) fn sign_in(
                     probe.set_token(Some(access.clone()), None);
                     refresh_token = next.or(refresh_token);
                     // the pair is good now, whatever the profile says
-                    signed_in = Some((access, probe.me().map_err(|err| last_err = err).ok()));
+                    let user = probe.me().ok();
+                    renewed_without_profile = user.is_none();
+                    signed_in = Some((access, user));
                     break;
                 }
                 Err(err) => last_err = err,
@@ -213,7 +297,11 @@ pub(super) fn sign_in(
         username: user.as_ref().map(|u| u.username.clone()),
     });
     api.set_token(Some(token), user.as_ref().map(|u| u.id.clone()));
-    user.ok_or(last_err)
+    match user {
+        Some(user) => Ok(user),
+        None if renewed_without_profile => Ok(offline_user(None)),
+        None => Err(last_err),
+    }
 }
 
 #[cfg(test)]
