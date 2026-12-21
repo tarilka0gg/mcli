@@ -10,10 +10,11 @@
 use super::secrets::{ScSecretStore, StoredScSession};
 use base64::Engine;
 use serde_json::Value;
-use std::fs::OpenOptions;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
+pub const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
 /// Renew this long before the access token runs out.
 const MARGIN_SECS: u64 = 15 * 60;
 pub const EXPIRED: &str =
@@ -42,53 +43,45 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The token runs out within the margin (opaque tokens never do).
-pub fn needs_refresh(token: &str) -> bool {
+/// A token that looked expired the moment it was issued: this computer's
+/// clock is far ahead. Without remembering it, every request would renew.
+static CLOCK_AHEAD: Mutex<Option<String>> = Mutex::new(None);
+/// A renewed login that could not be written (full disk), with the spent
+/// refresh token the store still holds.
+static UNSAVED: Mutex<Vec<(PathBuf, String, String)>> = Mutex::new(Vec::new());
+
+fn expiring(token: &str) -> bool {
     jwt_claims(token).is_some_and(|(exp, _)| exp <= now() + MARGIN_SECS)
 }
 
-/// A fresh access token for `current`: the stored one if someone else has
-/// renewed it meanwhile, else a renewal. `force` renews even a token that
-/// looks valid (the server refused it).
-pub fn refresh(
-    store: &ScSecretStore,
+/// The token runs out within the margin (opaque tokens never do). Judged by
+/// the local clock; a server that disagrees answers 401 and forces a renewal.
+pub fn needs_refresh(token: &str) -> bool {
+    expiring(token)
+        && !CLOCK_AHEAD
+            .lock()
+            .is_ok_and(|fresh| fresh.as_deref() == Some(token))
+}
+
+/// One renewal at the server.
+pub fn exchange(
     agent: &ureq::Agent,
-    current: &str,
-    force: bool,
-) -> Result<StoredScSession, String> {
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(store.lock_path())
-        .map_err(|_| "Could not lock the SoundCloud session".to_string())?;
-    lock.lock()
-        .map_err(|_| "Could not lock the SoundCloud session".to_string())?;
-    let stored = match store.load() {
-        Ok(Some(stored)) => stored,
-        _ => return Err(EXPIRED.into()),
-    };
-    if stored.token != current && !needs_refresh(&stored.token) {
-        return Ok(stored);
-    }
-    if !force && !needs_refresh(&stored.token) {
-        return Ok(stored);
-    }
-    let Some(refresh_token) = stored.refresh_token.clone().filter(|t| !t.is_empty()) else {
-        return Err(EXPIRED.into());
-    };
-    let Some(client_id) = jwt_claims(&stored.token).and_then(|(_, c)| c) else {
+    token_url: &str,
+    access: &str,
+    refresh_token: &str,
+) -> Result<(String, Option<String>), String> {
+    let Some(client_id) = jwt_claims(access).and_then(|(_, c)| c) else {
         return Err(EXPIRED.into());
     };
     let mut response = agent
-        .post(TOKEN_URL)
+        .post(token_url)
         .config()
         .http_status_as_error(false)
         .build()
         .send_form([
             ("client_id", client_id.as_str()),
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token.as_str()),
+            ("refresh_token", refresh_token),
         ])
         .map_err(|_| "SoundCloud is unreachable. Check your internet or VPN".to_string())?;
     let status = response.status().as_u16();
@@ -104,26 +97,76 @@ pub fn refresh(
         .body_mut()
         .read_json()
         .map_err(|_| "Invalid SoundCloud login response".to_string())?;
-    let access = body
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty());
-    let Some(access) = access else {
+    let text = |name: &str| {
+        body.get(name)
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let Some(renewed) = text("access_token") else {
         return Err("Invalid SoundCloud login response".into());
     };
+    if expiring(&renewed)
+        && let Ok(mut ahead) = CLOCK_AHEAD.lock()
+    {
+        *ahead = Some(renewed.clone());
+    }
+    Ok((renewed, text("refresh_token")))
+}
+
+/// A fresh access token for `current`: the stored one if someone else has
+/// renewed it meanwhile, else a renewal. `force` renews even a token that
+/// looks valid (the server refused it).
+pub fn refresh(
+    store: &ScSecretStore,
+    agent: &ureq::Agent,
+    token_url: &str,
+    current: &str,
+    force: bool,
+) -> Result<StoredScSession, String> {
+    let _lock = store
+        .lock()
+        .map_err(|_| "Could not lock the SoundCloud session".to_string())?;
+    let mut stored = match store.load() {
+        Ok(Some(stored)) => stored,
+        _ => return Err(EXPIRED.into()),
+    };
+    // A renewal that could not be saved earlier still counts: the stored
+    // refresh token is spent.
+    if let Ok(unsaved) = UNSAVED.lock()
+        && let Some(spent) = &stored.refresh_token
+        && let Some((.., session)) = unsaved
+            .iter()
+            .rfind(|(path, old, _)| path == store.path() && old == spent)
+        && let Ok(newer) = serde_json::from_str::<StoredScSession>(session)
+    {
+        stored = newer;
+        let _ = store.save(&stored);
+    }
+    if stored.token != current && !needs_refresh(&stored.token) {
+        return Ok(stored);
+    }
+    if !force && !needs_refresh(&stored.token) {
+        return Ok(stored);
+    }
+    let Some(spent) = stored.refresh_token.clone().filter(|t| !t.is_empty()) else {
+        return Err(EXPIRED.into());
+    };
+    let (access, next) = exchange(agent, token_url, &stored.token, &spent)?;
     let renewed = StoredScSession {
-        token: access.to_string(),
-        refresh_token: body
-            .get("refresh_token")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or(stored.refresh_token),
+        token: access,
+        refresh_token: next.or(stored.refresh_token),
         user_id: stored.user_id,
         username: stored.username,
     };
-    store
-        .save(&renewed)
-        .map_err(|_| "Could not save the renewed SoundCloud login".to_string())?;
+    // The session goes on even if the disk refuses; keep the pair in memory
+    // and write it with the next renewal attempt.
+    if store.save(&renewed).is_err()
+        && let Ok(mut unsaved) = UNSAVED.lock()
+        && let Ok(session) = serde_json::to_string(&renewed)
+    {
+        unsaved.push((store.path().to_path_buf(), spent, session));
+    }
     Ok(renewed)
 }
 
@@ -206,6 +249,7 @@ mod tests {
         let renewed = refresh(
             &store,
             &ureq::Agent::new_with_defaults(),
+            TOKEN_URL,
             &before.token,
             true,
         )

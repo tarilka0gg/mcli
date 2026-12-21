@@ -109,42 +109,10 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
                 }
             },
             ScRequest::SignInWithToken { token } => {
-                let refresh_token = super::session::pasted_refresh_token(&token);
-                let token = super::session::pasted_access_token(&token);
-                let cleaned = token.trim().trim_start_matches("OAuth ").trim().to_string();
-                if cleaned.is_empty() {
-                    let _ = res_tx.send(ScResponse::AuthError(
-                        "Paste the SoundCloud OAuth token (from the oauth_token cookie)".into(),
-                    ));
-                    continue;
-                }
-                let mut last_err = String::new();
-                let mut signed_in = None;
-                for candidate in super::api::token_candidates(&cleaned) {
-                    api.set_token(Some(candidate.clone()), None);
-                    match api.me() {
-                        Ok(user) => {
-                            signed_in = Some((candidate, user));
-                            break;
-                        }
-                        Err(err) => last_err = err,
-                    }
-                }
-                match signed_in {
-                    Some((token, user)) => {
-                        let _ = store.save(&StoredScSession {
-                            token,
-                            refresh_token,
-                            user_id: Some(user.id.clone()),
-                            username: Some(user.username.clone()),
-                        });
-                        let _ = res_tx.send(ScResponse::SignedIn(user));
-                    }
-                    None => {
-                        api.set_token(None, None);
-                        let _ = res_tx.send(ScResponse::AuthError(last_err));
-                    }
-                }
+                let _ = res_tx.send(match sign_in(&store, &mut api, &token) {
+                    Ok(user) => ScResponse::SignedIn(user),
+                    Err(message) => ScResponse::AuthError(message),
+                });
             }
             ScRequest::SignOut => {
                 api.set_token(None, None);
@@ -191,3 +159,62 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
         }
     }
 }
+
+/// Tries what was pasted, on its own: the login already stored must not
+/// answer for it, and stays as it was unless this one works.
+pub(super) fn sign_in(
+    store: &ScSecretStore,
+    api: &mut ScApi,
+    pasted: &str,
+) -> Result<ScUser, String> {
+    let mut refresh_token = super::session::pasted_refresh_token(pasted);
+    let token = super::session::pasted_access_token(pasted);
+    let cleaned = token.trim().trim_start_matches("OAuth ").trim().to_string();
+    if cleaned.is_empty() {
+        return Err("Paste the SoundCloud OAuth token (from the oauth_token cookie)".into());
+    }
+    let mut probe = api.probe();
+    let mut last_err = String::new();
+    let mut signed_in = None;
+    for candidate in super::api::token_candidates(&cleaned) {
+        probe.set_token(Some(candidate.clone()), None);
+        match probe.me() {
+            Ok(user) => {
+                signed_in = Some((candidate, Some(user)));
+                break;
+            }
+            Err(err) => last_err = err,
+        }
+    }
+    // An access token that has run out, pasted with its refresh token.
+    if signed_in.is_none()
+        && let Some(spent) = &refresh_token
+    {
+        for candidate in super::api::token_candidates(&cleaned) {
+            match probe.exchange(&candidate, spent) {
+                Ok((access, next)) => {
+                    probe.set_token(Some(access.clone()), None);
+                    refresh_token = next.or(refresh_token);
+                    // the pair is good now, whatever the profile says
+                    signed_in = Some((access, probe.me().map_err(|err| last_err = err).ok()));
+                    break;
+                }
+                Err(err) => last_err = err,
+            }
+        }
+    }
+    let Some((token, user)) = signed_in else {
+        return Err(last_err);
+    };
+    let _ = store.save(&StoredScSession {
+        token: token.clone(),
+        refresh_token,
+        user_id: user.as_ref().map(|u| u.id.clone()),
+        username: user.as_ref().map(|u| u.username.clone()),
+    });
+    api.set_token(Some(token), user.as_ref().map(|u| u.id.clone()));
+    user.ok_or(last_err)
+}
+
+#[cfg(test)]
+mod login_tests;

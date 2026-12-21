@@ -33,8 +33,18 @@ impl ScSecretStore {
     }
 
     /// Held while the login is renewed: the refresh token works only once.
-    pub fn lock_path(&self) -> PathBuf {
-        self.0.with_file_name("sc-session.lock")
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn lock(&self) -> io::Result<fs::File> {
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.with_file_name("sc-session.lock"))?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     pub fn load(&self) -> io::Result<Option<StoredScSession>> {
@@ -76,6 +86,8 @@ impl ScSecretStore {
     }
 
     pub fn clear(&self) -> io::Result<()> {
+        // a renewal in flight must not write the login back afterwards
+        let _lock = self.lock();
         match fs::remove_file(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,

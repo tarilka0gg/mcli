@@ -53,6 +53,9 @@ pub struct ScApi {
     cache_dir: PathBuf,
     /// Where the login lives, so an expiring token can be renewed.
     store: Option<ScSecretStore>,
+    /// SoundCloud's API and token addresses; tests point them at a fake server.
+    pub(super) api_base: String,
+    pub(super) token_url: String,
 }
 
 impl ScApi {
@@ -62,6 +65,8 @@ impl ScApi {
         other.user_id = self.user_id.clone();
         other.client_id = self.client_id.clone();
         other.store = self.store.clone();
+        other.api_base = self.api_base.clone();
+        other.token_url = self.token_url.clone();
         other
     }
 
@@ -79,7 +84,27 @@ impl ScApi {
             user_id: None,
             cache_dir,
             store: None,
+            api_base: API.into(),
+            token_url: session::TOKEN_URL.into(),
         }
+    }
+
+    /// The same servers and client id, without a login or a store: to try a
+    /// pasted token without the stored login standing in for it.
+    pub(super) fn probe(&self) -> Self {
+        let mut other = self.fork();
+        other.set_token(None, None);
+        other.store = None;
+        other
+    }
+
+    /// Trades a refresh token for a new pair (the old one is then spent).
+    pub(super) fn exchange(
+        &self,
+        access: &str,
+        refresh_token: &str,
+    ) -> Result<(String, Option<String>), String> {
+        session::exchange(&self.agent, &self.token_url, access, refresh_token)
     }
 
     pub fn set_token(&mut self, token: Option<String>, user_id: Option<String>) {
@@ -97,7 +122,7 @@ impl ScApi {
         let (Some(store), Some(token)) = (&self.store, &self.token) else {
             return Err(session::EXPIRED.into());
         };
-        let renewed = session::refresh(store, &self.agent, token, force)?;
+        let renewed = session::refresh(store, &self.agent, &self.token_url, token, force)?;
         self.token = Some(normalize_token(&renewed.token)).filter(|t| !t.is_empty());
         Ok(())
     }
@@ -120,6 +145,16 @@ impl ScApi {
         if let Ok(mut slot) = Self::shared_slot().lock() {
             *slot = None;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_client_id(&mut self, id: &str) {
+        self.client_id = Some(id.into());
+    }
+
+    #[cfg(test)]
+    pub(super) fn token(&self) -> Option<&str> {
+        self.token.as_deref()
     }
 
     fn ensure_client_id(&mut self) -> Result<String, String> {
@@ -215,7 +250,7 @@ impl ScApi {
             let url = if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
                 with_client_id(path_or_url, &client_id)?
             } else {
-                api_url(path_or_url, &client_id, params)?
+                api_url(&self.api_base, path_or_url, &client_id, params)?
             };
             let (status, body) = self.get_bytes(&url, auth, MAX_JSON)?;
             if (status == 401 || status == 403) && attempt == 0 && !auth {
@@ -741,9 +776,14 @@ fn resolve_segment_url(raw: &str, base: Option<&Url>) -> Option<String> {
     base.and_then(|b| b.join(raw).ok()).map(String::from)
 }
 
-fn api_url(path: &str, client_id: &str, params: &[(&str, &str)]) -> Result<String, String> {
+fn api_url(
+    base: &str,
+    path: &str,
+    client_id: &str,
+    params: &[(&str, &str)],
+) -> Result<String, String> {
     let mut url =
-        Url::parse(&format!("{API}{path}")).map_err(|_| "Invalid SoundCloud address")?;
+        Url::parse(&format!("{base}{path}")).map_err(|_| "Invalid SoundCloud address")?;
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("client_id", client_id);
