@@ -111,6 +111,11 @@ impl Events {
 struct Shared {
     state: Mutex<Snapshot>,
     stopping: AtomicBool,
+    /// Counts what a listener has to hear of: all but the position moving on.
+    #[cfg(target_os = "linux")]
+    news: std::sync::atomic::AtomicU64,
+    #[cfg(target_os = "linux")]
+    listener: Mutex<Option<std::task::Waker>>,
 }
 
 impl Shared {
@@ -122,6 +127,25 @@ impl Shared {
     #[cfg(any(windows, target_os = "linux"))]
     fn stopping(&self) -> bool {
         self.stopping.load(Ordering::Acquire)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tell(&self) {
+        self.news.fetch_add(1, Ordering::Release);
+        if let Some(waker) = self.listener.lock().unwrap().take() {
+            waker.wake();
+        }
+    }
+
+    /// Waits until `ready`; looked at again after each [`Self::tell`]. One
+    /// task may wait at a time (for as many things as it likes).
+    #[cfg(target_os = "linux")]
+    async fn wait_until(&self, ready: impl Fn(&Self) -> bool) {
+        std::future::poll_fn(|cx| {
+            *self.listener.lock().unwrap() = Some(cx.waker().clone());
+            if ready(self) { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+        })
+        .await;
     }
 }
 
@@ -182,7 +206,17 @@ impl Background {
         if self.worker.is_some() {
             let mut state = self.shared.state.lock().unwrap();
             if *state != snapshot {
+                #[cfg(target_os = "linux")]
+                let news = {
+                    state.position_ms = snapshot.position_ms;
+                    *state != snapshot
+                };
                 *state = snapshot;
+                #[cfg(target_os = "linux")]
+                if news {
+                    drop(state);
+                    self.shared.tell();
+                }
             }
         }
     }
@@ -207,6 +241,8 @@ impl Background {
 impl Drop for Background {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        self.shared.tell();
         #[cfg(windows)]
         if let Some(handle) = &self.windows {
             handle.close_menu();

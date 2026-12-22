@@ -1,6 +1,7 @@
 use super::{Command, Events, PlaybackStatus, Shared, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use zbus::connection::Builder;
@@ -10,7 +11,6 @@ use zbus::{Result, fdo, interface};
 const NAME: &str = "org.mpris.MediaPlayer2.music_cli";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-const INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn start(shared: Arc<Shared>, events: Events) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new()
@@ -18,9 +18,7 @@ pub(super) fn start(shared: Arc<Shared>, events: Events) -> std::io::Result<Join
         .spawn(move || {
             let result =
                 async_io::block_on(futures_lite::future::race(serve(&shared, &events), async {
-                    while !shared.stopping() {
-                        async_io::Timer::after(INTERVAL).await;
-                    }
+                    shared.wait_until(Shared::stopping).await;
                     Ok(())
                 }));
             if let Err(error) = result {
@@ -63,6 +61,8 @@ async fn serve(shared: &Arc<Shared>, events: &Events) -> Result<()> {
         .await?;
     let mut previous = Snapshot::default();
     loop {
+        // counted before the look at the state: what comes after wakes us
+        let seen = shared.news.load(Ordering::Acquire);
         let current = shared.snapshot();
         let changed = changed_properties(&current, &previous);
         if !changed.is_empty() {
@@ -83,7 +83,7 @@ async fn serve(shared: &Arc<Shared>, events: &Events) -> Result<()> {
             Player::seeked(player.signal_emitter(), micros(current.position_ms)).await?;
         }
         previous = current;
-        async_io::Timer::after(INTERVAL).await;
+        shared.wait_until(|s| s.news.load(Ordering::Acquire) != seen).await;
     }
 }
 
@@ -408,6 +408,30 @@ mod tests {
         player.set_position(ObjectPath::try_from(id).unwrap(), 500_000);
         player.seek(500_000);
         assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn only_news_wakes_the_listener() {
+        let shared = Arc::new(Shared::default());
+        let background = super::super::Background {
+            shared: Arc::clone(&shared),
+            commands: unbounded().1,
+            diagnostics: unbounded().1,
+            worker: Some(std::thread::spawn(|| {})),
+        };
+        let news = || shared.news.load(Ordering::Acquire);
+        background.publish(track());
+        assert_eq!(news(), 1);
+        background.publish(Snapshot { position_ms: 3_000, ..track() });
+        assert_eq!((news(), shared.snapshot().position_ms), (1, 3_000));
+        background.publish(Snapshot { position_ms: 100, seek_serial: 1, ..track() });
+        assert_eq!(news(), 2);
+        let waiting = {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || async_io::block_on(shared.wait_until(Shared::stopping)))
+        };
+        drop(background);
+        waiting.join().unwrap();
     }
 
     #[test]
