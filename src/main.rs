@@ -110,6 +110,22 @@ fn limit_malloc_arenas() {
     }
 }
 
+/// Gives freed memory back to the system: reading the library and each track
+/// leaves glibc's heap several times the size of what is in use (33 of 42 MB
+/// after twenty minutes). Takes a fraction of a millisecond.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_memory() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    // SAFETY: malloc_trim only returns free heap pages to the kernel.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_memory() {}
+
 /// A release archive carries ffmpeg in `music-tools` beside the program: put
 /// that folder first on PATH, so it is the one used whatever the system has
 /// or lacks. The program's own path is the real file's, so a link to `music`
@@ -209,12 +225,17 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     let background = core::media_controls::Background::start();
 
     let mut last_tick = Instant::now();
+    let mut last_trim = Instant::now();
 
     let res = (|| -> io::Result<()> {
         while !app.should_quit {
             let now = Instant::now();
             let dt = now.duration_since(last_tick).as_secs_f32().min(0.1);
             last_tick = now;
+            if now.duration_since(last_trim) >= Duration::from_secs(20) {
+                last_trim = now;
+                trim_memory();
+            }
 
             app.tick(dt);
             #[cfg(windows)]
