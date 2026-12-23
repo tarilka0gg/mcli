@@ -12,7 +12,7 @@ use cpal::{Device, ErrorKind, SampleFormat, Stream, StreamConfig};
 use crossbeam_channel::{Receiver, bounded};
 use ringbuf::traits::{Consumer, Producer};
 use ringbuf::{HeapCons, HeapProd};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[cfg(target_os = "android")]
@@ -217,7 +217,7 @@ impl SharedOutput {
             mode: OutputMode::Shared,
         };
 
-        let mut engine_cb = CallbackState {
+        let engine_cb = CallbackState {
             cons,
             analysis_prod,
             shared,
@@ -230,55 +230,46 @@ impl SharedOutput {
         };
 
         let (error_tx, errors) = bounded(1);
-        let err_fn = move |error: cpal::Error| {
-            if requires_reopen(error.kind()) {
-                let _ = error_tx.try_send(error);
-            }
+        // handed to whichever stream comes to life
+        let engine_cb = Arc::new(Mutex::new(Some(engine_cb)));
+        let build = |config: StreamConfig| {
+            let error_tx = error_tx.clone();
+            let err_fn = move |error: cpal::Error| {
+                if requires_reopen(error.kind()) {
+                    let _ = error_tx.try_send(error);
+                }
+            };
+            Ok(match sample_format {
+                SampleFormat::F32 => {
+                    let mut cb = FirstCall::new(&engine_cb);
+                    device.build_output_stream(config, move |data: &mut [f32], _| cb.get(|cb| cb.fill_f32(data)), err_fn, None)
+                }
+                SampleFormat::F64 => {
+                    let mut cb = FirstCall::new(&engine_cb);
+                    device.build_output_stream(config, move |data: &mut [f64], _| cb.get(|cb| cb.fill_f64(data)), err_fn, None)
+                }
+                SampleFormat::I32 => {
+                    let mut cb = FirstCall::new(&engine_cb);
+                    device.build_output_stream(config, move |data: &mut [i32], _| cb.get(|cb| cb.fill_i32(data)), err_fn, None)
+                }
+                SampleFormat::I16 => {
+                    let mut cb = FirstCall::new(&engine_cb);
+                    device.build_output_stream(config, move |data: &mut [i16], _| cb.get(|cb| cb.fill_i16(data)), err_fn, None)
+                }
+                SampleFormat::U16 => {
+                    let mut cb = FirstCall::new(&engine_cb);
+                    device.build_output_stream(config, move |data: &mut [u16], _| cb.get(|cb| cb.fill_u16(data)), err_fn, None)
+                }
+                other => return Err(format!("Unsupported output format: {other:?}")),
+            })
         };
-
-        let stream = match sample_format {
-            SampleFormat::F32 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [f32], _| engine_cb.fill_f32(data),
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Failed to open F32 stream: {e}"))?,
-            SampleFormat::F64 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [f64], _| engine_cb.fill_f64(data),
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Failed to open F64 stream: {e}"))?,
-            SampleFormat::I32 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [i32], _| engine_cb.fill_i32(data),
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Failed to open I32 stream: {e}"))?,
-            SampleFormat::I16 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [i16], _| engine_cb.fill_i16(data),
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Failed to open I16 stream: {e}"))?,
-            SampleFormat::U16 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [u16], _| engine_cb.fill_u16(data),
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Failed to open U16 stream: {e}"))?,
-            other => return Err(format!("Unsupported output format: {other:?}")),
-        };
+        let mut stream = build(config.clone())?;
+        if stream.is_err() && !matches!(config.buffer_size, cpal::BufferSize::Default) {
+            // a device may refuse a size it said it had: then its own
+            config.buffer_size = cpal::BufferSize::Default;
+            stream = build(config)?;
+        }
+        let stream = stream.map_err(|e| format!("Failed to open {sample_format:?} stream: {e}"))?;
 
         stream
             .play()
@@ -314,6 +305,31 @@ impl SharedOutput {
 
     pub(super) fn is_running(&self) -> bool {
         self.running.get()
+    }
+}
+
+/// The state of the sound callback, taken over by the stream that is played.
+#[cfg(not(target_os = "android"))]
+struct FirstCall {
+    from: Arc<Mutex<Option<CallbackState>>>,
+    state: Option<CallbackState>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl FirstCall {
+    fn new(from: &Arc<Mutex<Option<CallbackState>>>) -> Self {
+        Self { from: from.clone(), state: None }
+    }
+
+    #[inline]
+    fn get(&mut self, run: impl FnOnce(&mut CallbackState)) {
+        if self.state.is_none() {
+            // (once, and nobody else holds it)
+            self.state = self.from.try_lock().ok().and_then(|mut from| from.take());
+        }
+        if let Some(state) = &mut self.state {
+            run(state);
+        }
     }
 }
 
