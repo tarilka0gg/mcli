@@ -48,7 +48,7 @@ pub fn bar_count(width: u16) -> usize {
 
 impl Widget for CavaWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        const BLOCKS: [char; 7] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
         if area.is_empty() {
             return;
         }
@@ -71,8 +71,13 @@ impl Widget for CavaWidget<'_> {
                     if x < area.right()
                         && let Some(cell) = buf.cell_mut((x, area.y + row))
                     {
-                        cell.set_char(BLOCKS[usize::from(fill) - 1])
-                            .set_fg(Color::Rgb(color.r, color.g, color.b));
+                        let color = Color::Rgb(color.r, color.g, color.b);
+                        if fill == 8 {
+                            // Many fonts' █ leaves a seam between cells.
+                            cell.set_char(' ').set_bg(color);
+                        } else {
+                            cell.set_char(BLOCKS[usize::from(fill) - 1]).set_fg(color);
+                        }
                     }
                 }
             }
@@ -102,14 +107,21 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 8));
         let colors = (Rgb::new(0, 0, 0), Rgb::new(90, 60, 30));
         CavaWidget { bars: &bars, colors }.render(area, &mut buffer);
-        let row = |y: u16| (3..15).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let row = |y: u16| {
+            (3..15)
+                .map(|x| match &buffer[(x, y)] {
+                    cell if cell.bg != Color::Reset => "█",
+                    cell => cell.symbol(),
+                })
+                .collect::<String>()
+        };
         assert_eq!(
             [row(2), row(3), row(4), row(5)],
             ["██          ", "██          ", "██ ██    ▂▂ ", "██ ██ ▁▁ ██ "]
         );
-        assert_eq!(buffer[(3, 2)].fg, Color::Rgb(90, 60, 30));
-        assert_eq!(buffer[(3, 5)].fg, Color::Rgb(0, 0, 0));
-        assert_eq!(buffer[(3, 4)].fg, buffer[(6, 4)].fg, "same height, same colour");
+        assert_eq!(buffer[(3, 2)].bg, Color::Rgb(90, 60, 30));
+        assert_eq!(buffer[(3, 5)].bg, Color::Rgb(0, 0, 0));
+        assert_eq!(buffer[(3, 4)].bg, buffer[(6, 4)].bg, "same height, same colour");
         assert_eq!([1, 5, 11, 12, 80].map(bar_count), [1, 2, 4, 4, 26]);
     }
 }
