@@ -270,7 +270,7 @@ impl App {
             .into_iter()
             .map(|item| (item.track_id(), QueueSource::SoundCloud(item)))
             .collect();
-        self.start_queue(entries, start, true);
+        self.start_queue(entries, Some(start));
     }
 
     pub(super) fn resolve_sc_current(

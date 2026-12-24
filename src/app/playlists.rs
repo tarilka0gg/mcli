@@ -201,7 +201,7 @@ impl App {
             return;
         }
         let message = format!("Playlist · {}", playlist.name);
-        self.start_queue(entries, start.unwrap_or(0), true);
+        self.start_queue(entries, start);
         self.playlists.screen = None;
         self.hitboxes.invalidate();
         self.set_status(message);

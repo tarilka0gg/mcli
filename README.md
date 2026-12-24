@@ -105,7 +105,7 @@ music ~/Music    # a specific folder
 | `1` `2` | Local / SoundCloud |
 | `F1` `F4` | All tracks / folders as playlists (`F5` plays a whole folder) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
-| `X` `R` | Shuffle / repeat (off, all, one) |
+| `X` `R` | Shuffle (the whole list, each song once) / repeat (off, all, one) |
 | `l` | Loop this track on/off |
 | `Z` | ASCII size: 1x / 2x / 3x / 4x / 5x finer than the terminal grid (ascii+mini and mini styles) |
 | `Tab` `F` | Player views; `Esc` goes back |

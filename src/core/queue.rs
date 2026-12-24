@@ -1,6 +1,8 @@
 use crate::core::sc::model::ScTrackItem;
 use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta};
+use rand::Rng;
 use rand::seq::SliceRandom;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub struct QueueEntry {
     pub track_id: TrackId,
     pub source: QueueSource,
     original_slot: usize,
+    /// When it was played in this round, counted up.
+    heard: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,20 +41,24 @@ pub struct QueueTransition {
 #[derive(Default)]
 pub struct QueueState {
     entries: Vec<QueueEntry>,
+    /// Further copies of songs in `entries`, left out while shuffled.
+    spare: Vec<QueueEntry>,
     position: Option<usize>,
     last_id: u64,
+    shuffled: bool,
+    clock: u64,
+    /// Where the next shuffled round starts, once this one is over.
+    again: usize,
     pub revision: u64,
 }
 
 impl QueueState {
-    pub fn replace(&mut self, entries: Vec<(TrackId, QueueSource)>, start: usize, shuffle: bool) {
+    /// A new queue in the order given.
+    pub fn replace(&mut self, entries: Vec<(TrackId, QueueSource)>, start: usize) {
         self.entries.clear();
-        self.position = (start < entries.len()).then_some(start);
-        self.append(entries);
-        self.reshuffle(shuffle);
-    }
-
-    pub fn append(&mut self, entries: Vec<(TrackId, QueueSource)>) {
+        self.spare.clear();
+        self.shuffled = false;
+        self.revision += 1;
         for (track_id, source) in entries {
             self.last_id += 1;
             self.entries.push(QueueEntry {
@@ -58,8 +66,11 @@ impl QueueState {
                 track_id,
                 source,
                 original_slot: self.entries.len(),
+                heard: None,
             });
         }
+        self.position = None;
+        self.move_to(start);
     }
 
     #[cfg(test)]
@@ -77,8 +88,37 @@ impl QueueState {
 
     pub fn move_to(&mut self, pos: usize) -> Option<QueueEntry> {
         let entry = self.entry(pos)?.clone();
-        self.position = Some(pos);
+        let last = self.entries.len() - 1;
+        if self.shuffled && last > 0 && self.position == Some(last) && pos == self.again {
+            self.start_round(pos);
+        } else {
+            self.position = Some(pos);
+        }
+        self.mark_heard();
         Some(entry)
+    }
+
+    fn mark_heard(&mut self) {
+        self.clock += 1;
+        if let Some(pos) = self.position {
+            self.entries[pos].heard = Some(self.clock);
+        }
+    }
+
+    /// Everything once more, in another order, with the song at `first` first.
+    fn start_round(&mut self, first: usize) {
+        for entry in &mut self.entries {
+            entry.heard = None;
+        }
+        self.entries.swap(0, first);
+        self.entries[1..].shuffle(&mut rand::rng());
+        self.position = Some(0);
+        self.pick_again();
+    }
+
+    /// From the first half: nothing that was playing just before.
+    fn pick_again(&mut self) {
+        self.again = rand::rng().random_range(0..(self.entries.len() / 2).max(1));
     }
 
     pub fn previous(&self) -> Option<usize> {
@@ -94,21 +134,59 @@ impl QueueState {
         if next < self.entries.len() {
             Some(next)
         } else if repeat == RepeatMode::All {
-            Some(0)
+            Some(if self.shuffled { self.again } else { 0 })
         } else {
             None
         }
     }
 
-    pub fn reshuffle(&mut self, shuffle: bool) {
+    /// Shuffled: what was played stays behind the current song, and all the
+    /// rest of the list comes up in random order, wherever the start was. Of
+    /// songs with the same key only one copy is played.
+    /// Not shuffled: the list's own order, going on from the current song.
+    pub fn reshuffle(&mut self, shuffle: bool, key: impl Fn(&QueueEntry) -> String) {
         self.revision += 1;
-        if let Some(pos) = self.position {
-            let tail = &mut self.entries[pos + 1..];
-            tail.sort_by_key(|entry| entry.original_slot);
-            if shuffle {
-                tail.shuffle(&mut rand::rng());
+        self.shuffled = shuffle;
+        let current = self.current().map(|entry| entry.id);
+        self.entries.append(&mut self.spare);
+        if shuffle {
+            let is_current = |entry: &QueueEntry| Some(entry.id) == current;
+            if self.entries.iter().all(|entry| entry.heard.is_some()) {
+                for entry in &mut self.entries {
+                    entry.heard = entry.heard.filter(|_| Some(entry.id) == current);
+                }
             }
+            self.entries.shuffle(&mut rand::rng());
+            self.entries.sort_by_key(|entry| match entry.heard {
+                _ if is_current(entry) => (1, 0),
+                Some(when) => (0, when),
+                None => (2, 0),
+            });
+            let mut seen: HashSet<String> = self.current_key(current, &key).into_iter().collect();
+            let (once, copies) = std::mem::take(&mut self.entries)
+                .into_iter()
+                .partition(|entry| is_current(entry) || seen.insert(key(entry)));
+            (self.entries, self.spare) = (once, copies);
+            self.pick_again();
+        } else {
+            self.entries.sort_by_key(|entry| entry.original_slot);
         }
+        self.position = self.place_of(current);
+    }
+
+    fn current_key(
+        &self,
+        current: Option<QueueEntryId>,
+        key: impl Fn(&QueueEntry) -> String,
+    ) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|entry| Some(entry.id) == current)
+            .map(key)
+    }
+
+    fn place_of(&self, id: Option<QueueEntryId>) -> Option<usize> {
+        self.entries.iter().position(|entry| Some(entry.id) == id)
     }
 
     /// Takes out the entries of deleted files; the current one stays.
@@ -117,15 +195,14 @@ impl QueueState {
         let current = self.current().map(|entry| entry.id);
         self.entries
             .retain(|entry| Some(entry.id) == current || !gone(entry));
-        self.position = self
-            .entries
-            .iter()
-            .position(|entry| Some(entry.id) == current);
-        let mut slots: Vec<_> = (0..self.entries.len()).collect();
-        slots.sort_by_key(|&index| self.entries[index].original_slot);
-        for (slot, index) in slots.into_iter().enumerate() {
-            self.entries[index].original_slot = slot;
+        self.spare.retain(|entry| !gone(entry));
+        self.position = self.place_of(current);
+        let mut left: Vec<_> = self.entries.iter_mut().chain(&mut self.spare).collect();
+        left.sort_by_key(|entry| entry.original_slot);
+        for (slot, entry) in left.into_iter().enumerate() {
+            entry.original_slot = slot;
         }
+        self.pick_again();
     }
 
     pub fn transition(&self, pos: usize, token: RequestId) -> Option<QueueTransition> {
@@ -137,8 +214,8 @@ impl QueueState {
     }
 
     pub fn original_slot_for_local(&self, visible: &[TrackId]) -> Option<usize> {
-        if visible.len() != self.entries.len()
-            || !self.entries.iter().all(|entry| {
+        if visible.len() != self.entries.len() + self.spare.len()
+            || !self.entries.iter().chain(&self.spare).all(|entry| {
                 matches!(entry.source, QueueSource::Local)
                     && visible[entry.original_slot] == entry.track_id
             })
@@ -168,7 +245,6 @@ mod tests {
                 (12, QueueSource::Local),
             ],
             0,
-            false,
         );
         assert_ne!(queue.entry(0).unwrap().id, queue.entry(1).unwrap().id);
         assert_eq!(queue.next(RepeatMode::One, true), Some(0));
@@ -179,34 +255,108 @@ mod tests {
         assert_eq!(queue.next(RepeatMode::Off, true), None);
     }
 
-    #[test]
-    fn shuffle_preserves_the_played_prefix_and_restores_remaining_original_order() {
+    fn queue(ids: std::ops::RangeInclusive<TrackId>, start: usize) -> QueueState {
         let mut queue = QueueState::default();
-        queue.replace(
-            (1..=16).map(|id| (id, QueueSource::Local)).collect(),
-            2,
-            false,
-        );
-        let prefix: Vec<_> = (0..=2).map(|pos| queue.entry(pos).unwrap().id).collect();
-        queue.reshuffle(true);
-        assert_eq!(queue.track_ids()[..3], [1, 2, 3]);
-        assert_eq!(
-            (0..=2)
-                .map(|pos| queue.entry(pos).unwrap().id)
-                .collect::<Vec<_>>(),
-            prefix
-        );
-        let mut order = queue.track_ids();
-        order.sort_unstable();
-        assert_eq!(order, (1..=16).collect::<Vec<_>>());
-        let next = queue.move_to(3).unwrap();
-        queue.reshuffle(false);
-        assert_eq!(queue.current().unwrap().id, next.id);
-        assert_eq!(
-            queue.track_ids()[4..],
-            (4..=16)
-                .filter(|id| *id != next.track_id)
-                .collect::<Vec<_>>()
-        );
+        queue.replace(ids.map(|id| (id, QueueSource::Local)).collect(), start);
+        queue
+    }
+
+    fn own(entry: &QueueEntry) -> String {
+        entry.track_id.to_string()
+    }
+
+    /// Plays on to the end of the queue or for `most` songs.
+    fn play(queue: &mut QueueState, repeat: RepeatMode, most: usize) -> Vec<TrackId> {
+        let mut heard = Vec::new();
+        while heard.len() < most
+            && let Some(next) = queue.next(repeat, true)
+        {
+            heard.push(queue.move_to(next).unwrap().track_id);
+        }
+        heard
+    }
+
+    #[test]
+    fn shuffle_plays_the_whole_list_once_wherever_it_starts() {
+        for start in [0, 7, 15] {
+            let mut queue = queue(1..=16, start);
+            queue.reshuffle(true, own);
+            let first = queue.current().unwrap().track_id;
+            assert_eq!(first, start as TrackId + 1);
+            assert_eq!(queue.previous(), None, "nothing was played before it");
+            let mut heard = play(&mut queue, RepeatMode::Off, 100);
+            assert_eq!(heard.len(), 15);
+            heard.push(first);
+            heard.sort_unstable();
+            assert_eq!(heard, (1..=16).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn shuffle_in_the_middle_keeps_what_was_played_and_off_goes_on_in_the_list() {
+        let mut queue = queue(1..=16, 4);
+        assert_eq!(play(&mut queue, RepeatMode::Off, 2), [6, 7]);
+        queue.reshuffle(true, own);
+        assert_eq!(queue.track_ids()[..3], [5, 6, 7]);
+        assert_eq!(queue.position(), Some(2));
+        let heard = play(&mut queue, RepeatMode::Off, 3);
+        assert!(heard.iter().all(|id| ![5, 6, 7].contains(id)));
+        queue.reshuffle(false, own);
+        assert_eq!(queue.track_ids(), (1..=16).collect::<Vec<_>>());
+        assert_eq!(queue.current().unwrap().track_id, heard[2]);
+        // on again: still nothing twice
+        queue.reshuffle(true, own);
+        let rest = play(&mut queue, RepeatMode::Off, 100);
+        assert_eq!(rest.len(), 16 - 6);
+        assert!(rest.iter().all(|id| !heard.contains(id)));
+        // all played: shuffle starts over
+        queue.reshuffle(true, own);
+        assert_eq!(play(&mut queue, RepeatMode::Off, 100).len(), 15);
+    }
+
+    #[test]
+    fn copies_of_a_song_play_once_and_come_back_without_shuffle() {
+        let key = |entry: &QueueEntry| (entry.track_id % 10).to_string();
+        let mut queue = queue(1..=30, 12);
+        let visible: Vec<_> = (1..=30).collect();
+        queue.reshuffle(true, key);
+        assert_eq!(queue.original_slot_for_local(&visible), Some(12));
+        let mut songs: Vec<_> = play(&mut queue, RepeatMode::Off, 100)
+            .iter()
+            .map(|id| id % 10)
+            .collect();
+        songs.push(13 % 10);
+        songs.sort_unstable();
+        assert_eq!(songs, (0..10).collect::<Vec<_>>());
+        // the current song would stay
+        let current = queue.current().unwrap().track_id;
+        let gone = if current == 1 { 2 } else { 1 };
+        queue.forget(|entry| entry.track_id == gone);
+        queue.reshuffle(false, key);
+        let left: Vec<_> = (1..=30).filter(|id| *id != gone).collect();
+        assert_eq!(queue.track_ids(), left);
+        assert_eq!(queue.original_slot_for_local(&left).map(|slot| left[slot]), Some(current));
+    }
+
+    #[test]
+    fn repeat_all_plays_everything_again_in_another_order() {
+        for size in [1, 2, 3, 40] {
+            let mut queue = queue(1..=size, 0);
+            queue.reshuffle(true, own);
+            let count = size as usize;
+            let mut before = vec![1];
+            before.extend(play(&mut queue, RepeatMode::All, count - 1));
+            for _ in 0..20 {
+                let round = play(&mut queue, RepeatMode::All, count);
+                let mut all = round.clone();
+                all.sort_unstable();
+                assert_eq!(all, (1..=size).collect::<Vec<_>>());
+                assert!(count == 1 || round[0] != before[count - 1], "same song twice in a row");
+                assert!(size < 40 || round != before);
+                before = round;
+            }
+            let shown = queue.previous();
+            assert_eq!(shown, (count > 1).then(|| count - 2));
+        }
     }
 }

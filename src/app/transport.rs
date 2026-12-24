@@ -1,7 +1,9 @@
 use super::App;
 use crate::core::audio::decode::DecodeError;
+use crate::core::marks::{sc_key, song_key};
 use crate::core::queue::{QueueEntry, QueueEntryId, QueueSource, QueueTransition};
 use crate::core::types::*;
+use rand::Rng;
 
 #[derive(Clone, Copy)]
 pub(super) struct OpenIntent {
@@ -25,28 +27,49 @@ pub(super) struct Transport {
 const MAX_SKIPS: u8 = 5;
 
 impl App {
-    pub(super) fn start_local_queue(&mut self, order: Vec<TrackId>, start: usize, ordered: bool) {
+    pub(super) fn start_local_queue(&mut self, order: Vec<TrackId>, start: Option<usize>) {
         let entries = order
             .into_iter()
             .map(|id| (id, QueueSource::Local))
             .collect();
-        self.start_queue(entries, start, ordered);
+        self.start_queue(entries, start);
     }
 
+    /// Without a `start` (a whole folder or playlist) the first song plays, or
+    /// with shuffle any.
     pub(super) fn start_queue(
         &mut self,
         entries: Vec<(TrackId, QueueSource)>,
-        start: usize,
-        ordered: bool,
+        start: Option<usize>,
     ) {
+        let start = match start {
+            None if self.config.shuffle && !entries.is_empty() => {
+                rand::rng().random_range(0..entries.len())
+            }
+            start => start.unwrap_or(0),
+        };
         if start >= entries.len() {
             return;
         }
         self.revoke_prime();
-        self.queue
-            .replace(entries, start, self.config.shuffle && !ordered);
+        self.queue.replace(entries, start);
+        if self.config.shuffle {
+            self.arrange_queue();
+        }
         self.audio.set_queue_revision(self.queue.revision);
         self.open_current();
+    }
+
+    /// Puts the queue in shuffled or in list order, as the setting says.
+    fn arrange_queue(&mut self) {
+        let mut queue = std::mem::take(&mut self.queue);
+        queue.reshuffle(self.config.shuffle, |entry| match &entry.source {
+            QueueSource::SoundCloud(item) => sc_key(&item.number()),
+            _ => self
+                .queued_local(entry)
+                .map_or_else(|| entry.track_id.to_string(), song_key),
+        });
+        self.queue = queue;
     }
 
     fn send_prime(&self, playable: Option<Playable>, transition: Option<QueueTransition>) {
@@ -444,8 +467,13 @@ impl App {
         self.revoke_prime();
         self.config.shuffle = !self.config.shuffle;
         self.persist_config();
-        self.queue.reshuffle(self.config.shuffle);
+        self.arrange_queue();
         self.reset_queue_requests();
+        self.set_status(if self.config.shuffle {
+            "shuffle on: every song of the list once, in random order"
+        } else {
+            "shuffle off: goes on in the list's order"
+        });
     }
 
     /// `l`: repeat this track on/off; off goes back to the mode before.
@@ -524,6 +552,60 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_covers_the_list_from_any_start_without_copies_of_a_song() {
+        let fixture = TestLibrary::new();
+        let names = ["a [sc-1]", "b [sc-2]", "c", "d", "e", "f"];
+        let mut tracks: Vec<_> = names
+            .iter()
+            .map(|name| fixture.track(&format!("SoundCloud/Likes/{name}.mp3")))
+            .collect();
+        for name in &names[..2] {
+            tracks.push(fixture.track(&format!("SoundCloud/Playlists/Mix/{name}.mp3")));
+        }
+        let mut config = AppConfig::default();
+        config.shuffle = true;
+        let (mut app, audio, _) = App::for_test(config);
+        for track in &tracks {
+            app.tracks_by_id.insert(track.id, track.clone());
+        }
+        let ids: Vec<_> = tracks.iter().map(|track| track.id).collect();
+        // the last row, a copy of "b"
+        app.start_local_queue(ids.clone(), Some(7));
+        let mut heard = vec![opened(&mut app, &audio).1];
+        while app.queue.next(app.config.repeat, false).is_some() {
+            audio.try_iter().for_each(drop);
+            app.next_track();
+            heard.push(opened(&mut app, &audio).1);
+        }
+        assert_eq!(heard[0], ids[7]);
+        let mut songs: Vec<_> = heard
+            .iter()
+            .map(|id| app.local_track(*id).unwrap().file_name.clone())
+            .collect();
+        songs.sort_unstable();
+        assert_eq!(songs, names);
+
+        // `x` off: the list again, going on after the song that plays
+        app.toggle_shuffle();
+        assert_eq!(app.queue.track_ids(), ids);
+        assert_eq!(app.queue.current().unwrap().track_id, *heard.last().unwrap());
+
+        // a whole folder does not always begin with the same song
+        app.toggle_shuffle();
+        let firsts: std::collections::HashSet<_> = (0..60)
+            .map(|_| {
+                app.start_local_queue(ids.clone(), None);
+                audio.try_iter().for_each(drop);
+                app.queue.current().unwrap().track_id
+            })
+            .collect();
+        assert!(firsts.len() > 2);
+        app.toggle_shuffle();
+        app.start_local_queue(ids.clone(), None);
+        assert_eq!(app.queue.current().unwrap().track_id, ids[0]);
+    }
+
+    #[test]
     fn media_commands_dispatch_transport_window_actions_and_quit() {
         let fixture = TestLibrary::new();
         let first = fixture.track("first.mp3");
@@ -531,7 +613,7 @@ mod tests {
         let (mut app, audio, _) = App::for_test(AppConfig::default());
         app.tracks_by_id.insert(first.id, first.clone());
         app.tracks_by_id.insert(second.id, second.clone());
-        app.start_local_queue(vec![first.id, second.id], 0, true);
+        app.start_local_queue(vec![first.id, second.id], Some(0));
         opened(&mut app, &audio);
         audio.try_iter().for_each(drop);
         playing_snapshot(&mut app, first.id);
@@ -587,7 +669,7 @@ mod tests {
         let track = fixture.track("first.mp3");
         let (mut app, audio, _) = App::for_test(AppConfig::default());
         app.tracks_by_id.insert(track.id, track.clone());
-        app.start_local_queue(vec![track.id, track.id], 0, true);
+        app.start_local_queue(vec![track.id, track.id], Some(0));
         opened(&mut app, &audio);
         audio.try_iter().for_each(drop);
         playing_snapshot(&mut app, track.id);
@@ -657,7 +739,7 @@ mod tests {
         config.repeat = RepeatMode::One;
         let (mut app, audio, _) = App::for_test(config);
         app.tracks_by_id.insert(track.id, track.clone());
-        app.start_local_queue(vec![track.id, track.id], 0, true);
+        app.start_local_queue(vec![track.id, track.id], Some(0));
         let (open, playing) = opened(&mut app, &audio);
         let occurrence = app.queue.current().unwrap().id;
         audio.try_iter().for_each(drop);
@@ -697,7 +779,7 @@ mod tests {
             app.audio = audio;
             app.tracks_by_id.insert(first.id, first.clone());
             app.tracks_by_id.insert(second.id, second.clone());
-            app.start_local_queue(vec![first.id, second.id], 0, true);
+            app.start_local_queue(vec![first.id, second.id], Some(0));
             let deadline = Instant::now() + Duration::from_secs(3);
             let marker = loop {
                 app.tick(0.0);
@@ -779,11 +861,11 @@ mod tests {
             );
         };
         // picked by hand: stays, with the reason shown
-        app.start_local_queue(ids.clone(), 1, true);
+        app.start_local_queue(ids.clone(), Some(1));
         fail(&mut app, &audio);
         assert_eq!(app.queue.position(), Some(1));
         // reached at the end of the previous track: the next one plays
-        app.start_local_queue(ids.clone(), 0, true);
+        app.start_local_queue(ids.clone(), Some(0));
         let (request_id, playing) = opened(&mut app, &audio);
         audio.try_iter().for_each(drop);
         app.handle_end_event(request_id, playing);

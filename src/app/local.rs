@@ -637,8 +637,7 @@ impl App {
                         .iter()
                         .filter(|row| row.track.is_some())
                         .count();
-                    let ordered = matches!(row.key, LocalRowKey::Entry(_));
-                    self.start_local_queue(self.visible_ids.clone(), pos, ordered);
+                    self.start_local_queue(self.visible_ids.clone(), Some(pos));
                 }
             }
         }
@@ -658,7 +657,7 @@ impl App {
         if queue.is_empty() {
             self.set_status("No tracks in this folder");
         } else {
-            self.start_local_queue(queue, 0, true);
+            self.start_local_queue(queue, None);
         }
     }
 }
@@ -984,7 +983,7 @@ mod tests {
             app.tracks_by_id.insert(track.id, track.clone());
         }
         app.reindex_library();
-        app.start_local_queue(vec![playing.id], 0, true);
+        app.start_local_queue(vec![playing.id], Some(0));
         app.switch_local_view(LocalView::Folders);
         app.enter_local(LocalLocation::Folder(fixture.0.join("B")));
         app.local.search_mut().set("other");

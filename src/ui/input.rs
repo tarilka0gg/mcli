@@ -514,7 +514,6 @@ mod tests {
         app.queue.replace(
             vec![(1, QueueSource::Local), (2, QueueSource::Local)],
             0,
-            false,
         );
         press(&mut app, KeyCode::Media(MediaKeyCode::TrackNext));
         assert_eq!(app.queue.position(), Some(1));

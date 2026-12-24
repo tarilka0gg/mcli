@@ -437,7 +437,7 @@ mod tests {
         let (mut app, requests) = app(&fixture, &files);
         let order = app.visible_ids.clone();
         let last = titles(&app).iter().position(|t| t == "y.mp3").unwrap();
-        app.start_local_queue(order, last, true);
+        app.start_local_queue(order, Some(last));
         app.selected_idx = titles(&app).iter().position(|t| t != "y.mp3").unwrap();
         app.delete_song(false);
         assert_eq!(titles(&app), ["y.mp3"]);
