@@ -40,7 +40,7 @@ The command is `music`.
 - **SoundCloud.** Search, stream, your likes and your playlists. Log in once by pasting your `oauth_token` cookie.
 - **Keeps what you play.** Every SoundCloud track you play is saved into your music folder, tagged and with its cover embedded.
 - **Mirrors your SoundCloud.** `D` downloads your likes into `SoundCloud/Likes/` and each playlist into `SoundCloud/Playlists/<name>/`, in SoundCloud's order, each list as one album with its cover and an `.m3u8`. Re-running only fetches what is new, four downloads at a time.
-- **Covers.** Three styles, still or spinning, with an FFT visualizer around them: ASCII over a layer of half-size ASCII, the half-size layer alone, or the real image (Kitty / Sixel / iTerm2). The layered styles need Kitty graphics and fall back to plain ASCII elsewhere; on the same machine the layer goes through shared memory, so it costs little.
+- **Covers.** Three styles, still or spinning, with a visualizer (`E`: bars in the style of cava, or bars around the cover). ASCII over a layer of half-size ASCII, the half-size layer alone, or the real image (Kitty / Sixel / iTerm2). The layered styles need Kitty graphics and fall back to plain ASCII elsewhere; on the same machine the layer goes through shared memory, so it costs little.
 - **Lyrics.** Synced karaoke from `.lrc`, tags, lrclib.net or Kugou. SoundCloud-style names ("Artist - Song (sped up) [prod. X]") are cleaned up before searching, every hit is checked against artist and title, and sped-up or remixed versions get the lyrics as plain text.
 - **5-band equalizer** with presets, **MPRIS** media keys and cover art for desktop media widgets, optional Discord status.
 - **Formats.** FLAC, WAV, ALAC, MP3, OGG, Opus, AAC/M4A, all decoded in-process.

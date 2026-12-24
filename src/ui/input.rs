@@ -594,18 +594,18 @@ mod tests {
     #[test]
     fn e_and_button_share_visualizer_cycle_and_shift_l_has_no_action() {
         let mut config = AppConfig::default();
-        config.visualizer_mode = VisualizerMode::Perimeter;
+        config.visualizer_mode = VisualizerMode::Off;
         let (mut app, _commands, _events) = App::for_test(config);
         press(&mut app, KeyCode::Char('E'));
         assert_eq!(app.config.visualizer_mode, VisualizerMode::Bars);
         press(&mut app, KeyCode::Char('У'));
-        assert_eq!(app.config.visualizer_mode, VisualizerMode::Off);
+        assert_eq!(app.config.visualizer_mode, VisualizerMode::Perimeter);
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal
             .draw(|frame| crate::ui::draw(frame, &mut app))
             .unwrap();
         click(&mut app, HitAction::Visualizer);
-        assert_eq!(app.config.visualizer_mode, VisualizerMode::Perimeter);
+        assert_eq!(app.config.visualizer_mode, VisualizerMode::Off);
 
         for view in [
             PlayerView::Split,

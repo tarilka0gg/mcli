@@ -1,5 +1,5 @@
 use crate::core::art::{AsciiFrame, Rgb};
-use crate::core::fft::{AnalysisFrame, NUM_BANDS};
+use crate::core::bars::Bars;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -30,81 +30,49 @@ impl Widget for AsciiFrameWidget<'_> {
     }
 }
 
-pub struct FullscreenTowersWidget<'a> {
-    pub analysis: &'a AnalysisFrame,
-    pub accent1: Rgb,
-    pub accent2: Rgb,
+/// Bars as cava draws them: two columns wide, one apart, centered, coloured by
+/// height, with a thin line left where there is no sound.
+pub struct CavaWidget<'a> {
+    pub bars: &'a Bars,
+    /// Colours at the bottom and at the top.
+    pub colors: (Rgb, Rgb),
 }
 
-impl Widget for FullscreenTowersWidget<'_> {
+const BAR: u16 = 2;
+const GAP: u16 = 1;
+
+/// How many bars fit; an even number, as both channels get the same.
+pub fn bar_count(width: u16) -> usize {
+    usize::from((width + GAP) / (BAR + GAP) / 2 * 2).max(1)
+}
+
+impl Widget for CavaWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-        let w = area.width as usize;
-        let h = area.height as usize;
-        if w == 0 || h == 0 {
+        const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        if area.is_empty() {
             return;
         }
-
-        let (bar_w, gap) = if w >= NUM_BANDS * 4 {
-            (3usize, 1usize)
-        } else if w >= NUM_BANDS * 3 {
-            (2usize, 1usize)
-        } else if w >= NUM_BANDS * 2 {
-            (1usize, 1usize)
-        } else {
-            (1usize, 0usize)
-        };
-        let stride = bar_w + gap;
-        let count = (w / stride).min(NUM_BANDS).max(1);
-        let used_w = count * stride - gap;
-        let start_x = area.x + ((w.saturating_sub(used_w)) / 2) as u16;
-
-        for i in 0..count {
-            let range = i * NUM_BANDS / count..(i + 1) * NUM_BANDS / count;
-            let level = self.analysis.bands[range.clone()]
-                .iter()
-                .copied()
-                .fold(0.0, f32::max)
-                .min(1.0);
-            let peak = self.analysis.peaks[range]
-                .iter()
-                .copied()
-                .fold(0.0, f32::max)
-                .min(1.0);
-            let x0 = start_x + (i * stride) as u16;
-
-            let total_eighths = (level * (h * 8) as f32).round() as usize;
-            let peak_row_from_bottom = ((peak * h as f32).floor() as usize).min(h - 1);
-
-            let t_x = i as f32 / count.max(1) as f32;
-            let base_col = lerp_rgb(self.accent1, self.accent2, t_x);
-
-            for r in 0..h {
-                let from_bottom = h - 1 - r;
-                let row_y = area.y + r as u16;
-                let row_eighths = total_eighths.saturating_sub(from_bottom * 8).min(8);
-
-                if row_eighths > 0 {
-                    let t_y = from_bottom as f32 / h.max(1) as f32;
-                    let bright = 0.45 + 0.65 * t_y;
-                    let fg = Color::Rgb(
-                        (base_col.r as f32 * bright + 35.0 * t_y).min(255.0) as u8,
-                        (base_col.g as f32 * bright + 35.0 * t_y).min(255.0) as u8,
-                        (base_col.b as f32 * bright + 35.0 * t_y).min(255.0) as u8,
-                    );
-                    let ch = BLOCKS[row_eighths];
-                    for dx in 0..bar_w {
-                        if let Some(cell) = buf.cell_mut((x0 + dx as u16, row_y)) {
-                            cell.set_char(ch);
-                            cell.set_fg(fg);
-                        }
-                    }
-                } else if peak > 0.05 && from_bottom == peak_row_from_bottom {
-                    for dx in 0..bar_w {
-                        if let Some(cell) = buf.cell_mut((x0 + dx as u16, row_y)) {
-                            cell.set_char('▔');
-                            cell.set_fg(Color::Rgb(235, 242, 255));
-                        }
+        let count = bar_count(area.width) as u16;
+        let used = (count * (BAR + GAP) - GAP).min(area.width);
+        let left = area.x + (area.width - used) / 2;
+        for row in 0..area.height {
+            let height = area.height - 1 - row;
+            let t = f32::from(height) / f32::from((area.height - 1).max(1));
+            let color = lerp_rgb(self.colors.0, self.colors.1, t);
+            for bar in 0..count {
+                let level = self.bars.level(bar.into()).clamp(0.0, 1.0);
+                let eighths = (level * f32::from(area.height * 8)).round().max(1.0) as u16;
+                let fill = eighths.saturating_sub(height * 8).min(8);
+                if fill == 0 {
+                    continue;
+                }
+                for column in 0..BAR {
+                    let x = left + bar * (BAR + GAP) + column;
+                    if x < area.right()
+                        && let Some(cell) = buf.cell_mut((x, area.y + row))
+                    {
+                        cell.set_char(BLOCKS[usize::from(fill) - 1])
+                            .set_fg(Color::Rgb(color.r, color.g, color.b));
                     }
                 }
             }
@@ -120,4 +88,28 @@ pub(super) fn lerp_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
         (a.g as f32 * (1.0 - t) + b.g as f32 * t).round() as u8,
         (a.b as f32 * (1.0 - t) + b.b as f32 * t).round() as u8,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_are_two_wide_one_apart_and_coloured_by_height() {
+        let mut bars = Bars::new(48_000.0);
+        bars.show(&[1.0, 0.5, 0.0, 0.3125]);
+        let area = Rect::new(3, 2, 12, 4);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 8));
+        let colors = (Rgb::new(0, 0, 0), Rgb::new(90, 60, 30));
+        CavaWidget { bars: &bars, colors }.render(area, &mut buffer);
+        let row = |y: u16| (3..15).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        assert_eq!(
+            [row(2), row(3), row(4), row(5)],
+            ["██          ", "██          ", "██ ██    ▂▂ ", "██ ██ ▁▁ ██ "]
+        );
+        assert_eq!(buffer[(3, 2)].fg, Color::Rgb(90, 60, 30));
+        assert_eq!(buffer[(3, 5)].fg, Color::Rgb(0, 0, 0));
+        assert_eq!(buffer[(3, 4)].fg, buffer[(6, 4)].fg, "same height, same colour");
+        assert_eq!([1, 5, 11, 12, 80].map(bar_count), [1, 2, 4, 4, 26]);
+    }
 }

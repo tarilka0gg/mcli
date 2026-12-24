@@ -1,7 +1,9 @@
+use super::bars::Bars;
 use ringbuf::HeapCons;
 use ringbuf::traits::Consumer;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
+use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -12,7 +14,6 @@ pub const WAVE_POINTS: usize = 128;
 #[derive(Debug, Clone)]
 pub struct AnalysisFrame {
     pub bands: [f32; NUM_BANDS],
-    pub peaks: [f32; NUM_BANDS],
     pub bass: f32,
     pub energy: f32,
     pub wave: [(f32, f32); WAVE_POINTS], // (min, max) per column for Braille rendering
@@ -22,7 +23,6 @@ impl Default for AnalysisFrame {
     fn default() -> Self {
         Self {
             bands: [0.0; NUM_BANDS],
-            peaks: [0.0; NUM_BANDS],
             bass: 0.0,
             energy: 0.0,
             wave: [(0.0, 0.0); WAVE_POINTS],
@@ -32,6 +32,14 @@ impl Default for AnalysisFrame {
 
 pub struct AudioAnalyzer {
     cons: HeapCons<(f32, f32)>,
+    /// Sound that arrived but is not shown yet. The output takes it in blocks
+    /// of up to 85 ms; showing it as it comes would move the bars in jerks.
+    waiting: VecDeque<(f32, f32)>,
+    /// The largest block lately.
+    block: usize,
+    /// Seconds since sound last arrived.
+    starved: f32,
+    pub bars: Bars,
     sample_rate: f32,
     ring_l: [f32; FFT_SIZE],
     ring_r: [f32; FFT_SIZE],
@@ -63,6 +71,10 @@ impl AudioAnalyzer {
 
         Self {
             cons,
+            waiting: VecDeque::new(),
+            block: 0,
+            starved: 0.0,
+            bars: Bars::new(sr),
             sample_rate: sr,
             ring_l: [0.0; FFT_SIZE],
             ring_r: [0.0; FFT_SIZE],
@@ -80,27 +92,39 @@ impl AudioAnalyzer {
     }
 
     pub fn update(&mut self, dt_secs: f32, active: bool) -> &AnalysisFrame {
-        let mut received = 0usize;
-        // Drain up to 8192 samples per UI tick so we stay synced with latest output
-        while received < 8192 {
-            let Some((l, r)) = self.cons.try_pop() else {
-                break;
-            };
-            self.ring_l[self.write_pos] = l;
-            self.ring_r[self.write_pos] = r;
+        let before = self.waiting.len();
+        self.waiting.extend(self.cons.pop_iter());
+        let received = self.waiting.len() - before;
+        self.block = received.max(self.block - self.block / 64);
+        self.starved = if received == 0 {
+            self.starved + dt_secs
+        } else {
+            0.0
+        };
+        if !active {
+            self.waiting.clear();
+        }
+        // As much as was heard meanwhile; after a hiccup, catch up.
+        let mut due = (dt_secs * self.sample_rate).round() as usize;
+        due = due.max(self.waiting.len().saturating_sub(due + 2 * self.block));
+        for (left, right) in self.waiting.drain(..due.min(self.waiting.len())) {
+            self.ring_l[self.write_pos] = left;
+            self.ring_r[self.write_pos] = right;
             self.write_pos = (self.write_pos + 1) % FFT_SIZE;
-            received += 1;
+            self.bars.push((left, right));
         }
 
-        if !active || received == 0 {
-            if !active {
-                self.ring_l.fill(0.0);
-                self.ring_r.fill(0.0);
-            }
+        let silent = !active || self.starved > 0.2;
+        if silent {
+            self.bars.silence();
+        }
+        self.bars.update(dt_secs);
+        if silent {
+            self.ring_l.fill(0.0);
+            self.ring_r.fill(0.0);
             let decay = (-dt_secs * 10.0).exp();
             for i in 0..NUM_BANDS {
                 self.frame.bands[i] *= decay;
-                self.frame.peaks[i] = (self.frame.peaks[i] - dt_secs * 0.9).max(0.0);
             }
             self.frame.bass *= decay;
             self.frame.energy *= decay;
@@ -127,7 +151,6 @@ impl AudioAnalyzer {
         let norm = self.norm;
         let attack = 1.0 - (-dt_secs / 0.025).exp();
         let release = 1.0 - (-dt_secs / 0.16).exp();
-        let peak_drop = dt_secs * 0.65;
 
         let mut total_energy = 0.0f32;
         for b in 0..NUM_BANDS {
@@ -149,11 +172,6 @@ impl AudioAnalyzer {
             let alpha = if level > prev { attack } else { release };
             let next = prev + (level - prev) * alpha;
             self.frame.bands[b] = next;
-            if next >= self.frame.peaks[b] {
-                self.frame.peaks[b] = next;
-            } else {
-                self.frame.peaks[b] = (self.frame.peaks[b] - peak_drop).max(next);
-            }
             total_energy += next;
         }
         self.frame.energy = total_energy / NUM_BANDS as f32;
@@ -243,6 +261,32 @@ mod tests {
     use super::*;
     use ringbuf::HeapRb;
     use ringbuf::traits::{Producer, Split};
+
+    #[test]
+    fn sound_in_large_blocks_moves_the_bands_evenly() {
+        let (mut sound, cons) = HeapRb::<(f32, f32)>::new(16384).split();
+        let mut analyzer = AudioAnalyzer::new(cons, 48_000);
+        let (mut sent, mut heard) = (0, 0);
+        let mut levels = Vec::new();
+        for _ in 0..90 {
+            heard += 1600;
+            while sent < heard {
+                for i in sent..sent + 4096 {
+                    let s = (2.0 * PI * 1000.0 * i as f32 / 48_000.0).sin() * 0.5;
+                    sound.try_push((s, s)).unwrap();
+                }
+                sent += 4096;
+            }
+            analyzer.bars.want(20);
+            let frame = analyzer.update(1.0 / 30.0, true);
+            levels.push(frame.bands.iter().copied().fold(0.0, f32::max));
+        }
+        let steady = &levels[30..];
+        let low = steady.iter().copied().fold(1.0, f32::min);
+        let high = steady.iter().copied().fold(0.0, f32::max);
+        assert!(low > 0.5 && high - low < 0.02, "{low} to {high}");
+        assert!(analyzer.waiting.len() <= 2 * 4096, "it does not lag behind");
+    }
 
     #[test]
     fn fft_detects_60hz_bass_and_1khz_band() {

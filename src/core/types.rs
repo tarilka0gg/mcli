@@ -437,9 +437,9 @@ pub enum VisualizerMode {
 impl VisualizerMode {
     pub fn next(self) -> Self {
         match self {
-            Self::Perimeter => Self::Bars,
-            Self::Bars => Self::Off,
-            Self::Off => Self::Perimeter,
+            Self::Off => Self::Bars,
+            Self::Bars => Self::Perimeter,
+            Self::Perimeter => Self::Off,
         }
     }
 

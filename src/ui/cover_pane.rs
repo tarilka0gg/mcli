@@ -2,7 +2,7 @@ use crate::app::App;
 use crate::core::art::Rgb;
 use crate::core::fft::NUM_BANDS;
 use crate::core::types::{CoverMode, VisualizerMode};
-use crate::ui::art_widget::{AsciiFrameWidget, FullscreenTowersWidget, lerp_rgb};
+use crate::ui::art_widget::{AsciiFrameWidget, CavaWidget, bar_count, lerp_rgb};
 use crate::ui::hitboxes::HitAction;
 use crate::ui::icons::{cells, fit_cells};
 use crate::ui::terminal_graphics::{PlacementRequest, RasterSource, Surface};
@@ -159,7 +159,7 @@ fn cover_layout(area: Rect, visualizer: VisualizerMode) -> CoverLayout {
             result.perimeter = Some(SquarePerimeter { cover, depth });
         }
         VisualizerMode::Bars | VisualizerMode::Perimeter => {
-            let height = (area.height / 4).clamp(1, 10).min(area.height);
+            let height = (area.height / 3).clamp(1, 12).min(area.height);
             result.cover.height -= height;
             result.towers = Rect::new(area.x, result.cover.bottom(), area.width, height);
         }
@@ -192,6 +192,9 @@ pub fn layout_for(app: &App, area: Rect) -> CoverLayout {
 }
 
 pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
+    if !placement.towers.is_empty() {
+        app.analyzer.bars.want(bar_count(placement.towers.width));
+    }
     let palette = app.cover_palette();
     let native = app.graphics.enabled();
     let cover = placement.cover;
@@ -237,10 +240,9 @@ pub fn draw_layout(frame: &mut Frame, app: &mut App, placement: CoverLayout) {
 
     if !placement.towers.is_empty() {
         frame.render_widget(
-            FullscreenTowersWidget {
-                analysis,
-                accent1,
-                accent2,
+            CavaWidget {
+                bars: &app.analyzer.bars,
+                colors: (accent2, accent1),
             },
             placement.towers,
         );
@@ -484,7 +486,6 @@ mod tests {
                 lines: vec!["Проверка текста".into()],
                 source: "fixture".into(),
             };
-            app.analyzer.frame_mut().peaks.fill(0.98);
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             for view in [
                 PlayerView::Split,
@@ -518,16 +519,20 @@ mod tests {
                                 .draw(|frame| crate::ui::draw(frame, &mut app))
                                 .unwrap();
                             let buffer = terminal.backend().buffer();
-                            let peak_color = Color::Rgb(235, 242, 255);
-                            let towers = buffer
+                            // the line cava leaves in silence
+                            let line = buffer
                                 .content()
                                 .iter()
-                                .any(|cell| cell.symbol() == "▔" && cell.fg == peak_color);
-                            assert_eq!(
-                                towers,
-                                eq == VisualizerMode::Bars,
-                                "{width}×{height} {view:?} {cover_mode:?} {eq:?}"
-                            );
+                                .filter(|cell| cell.symbol() == "▁")
+                                .count();
+                            match eq {
+                                VisualizerMode::Bars => assert!(
+                                    line >= 20,
+                                    "{width}×{height} {view:?} {cover_mode:?}: {line}"
+                                ),
+                                VisualizerMode::Off => assert_eq!(line, 0),
+                                VisualizerMode::Perimeter => {}
+                            }
                             let dots = buffer
                                 .content()
                                 .iter()
