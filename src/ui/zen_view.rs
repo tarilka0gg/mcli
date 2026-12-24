@@ -138,10 +138,8 @@ fn draw_centered_cover(frame: &mut Frame, app: &mut App, area: Rect) {
             area.right() - width
         };
         let rect = Rect::new(x, cover.y + (cover.height - height) / 2, width, height);
-        // Layered palettes keep their images for the cover; the hands stay text.
-        let hd = app.graphics.caps().effective(app.requested_palette()) == GlyphPalette::Pixel;
+        let layer = app.cover_layer();
         let ready = native
-            && hd
             && app.graphics.request(PlacementRequest {
                 surface,
                 rect,
@@ -149,9 +147,10 @@ fn draw_centered_cover(frame: &mut Frame, app: &mut App, area: Rect) {
                 angle: 0.0,
                 texture_key,
                 source: RasterSource::Thumbnail(Arc::clone(image)),
-                layer: None,
+                layer,
             });
-        if !ready {
+        // Only this style has letters of the terminal over its layer.
+        if !ready || app.cover_palette() == GlyphPalette::AsciiMini {
             draw_hand(
                 frame.buffer_mut(),
                 rect,

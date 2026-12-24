@@ -4,7 +4,7 @@ mod probe;
 use crate::core::AtomicU64;
 use crate::core::art::CoverTexture;
 use crate::core::types::{ArtLayer, CoverMode, GlyphPalette, PlayerView, SourceTab};
-use crate::ui::art_layers::{self, LayerRequest};
+use crate::ui::art_layers::{self, Art, LayerRequest};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use image::{ImageEncoder, RgbaImage};
@@ -139,7 +139,7 @@ pub struct PlacementRequest {
     pub source: RasterSource,
     pub mode: CoverMode,
     pub angle: f32,
-    /// Draw this image under the text instead of the cover itself.
+    /// Draw this image under the text instead of the source itself.
     pub layer: Option<ArtLayer>,
 }
 
@@ -250,37 +250,38 @@ impl Job {
     }
 
     fn encode_layer(self, layer: ArtLayer) -> Encoded {
-        let ready = match &self.source {
-            RasterSource::Cover(texture) => {
-                let image = art_layers::build(&LayerRequest {
-                    layer,
-                    texture,
-                    cols: self.key.size.0 as usize,
-                    rows: self.key.size.1 as usize,
-                    keep_rows: usize::from(self.key.keep_rows),
-                    cell: self.cell,
-                    mode: self.key.mode,
-                    angle: f32::from(self.key.phase) * TAU / f32::from(LAYER_PHASES),
-                });
-                let (width, height) = image.dimensions();
-                let (data, payload) = if self.shared_memory {
-                    (image.into_raw(), Payload::RgbaShared(width, height))
-                } else {
-                    let packed = miniz_oxide::deflate::compress_to_vec_zlib(image.as_raw(), 1);
-                    (
-                        STANDARD.encode(packed).into_bytes(),
-                        Payload::RgbaZlib(width, height),
-                    )
-                };
-                Some(Ready {
-                    serial: self.serial,
-                    key: self.key,
-                    data,
-                    payload,
-                })
-            }
-            RasterSource::Thumbnail(_) => None,
+        let art = match &self.source {
+            RasterSource::Cover(texture) => Art::Cover {
+                texture,
+                mode: self.key.mode,
+                angle: f32::from(self.key.phase) * TAU / f32::from(LAYER_PHASES),
+            },
+            RasterSource::Thumbnail(image) => Art::Image(image),
         };
+        let image = art_layers::build(&LayerRequest {
+            layer,
+            art,
+            cols: self.key.size.0 as usize,
+            rows: self.key.size.1 as usize,
+            keep_rows: usize::from(self.key.keep_rows),
+            cell: self.cell,
+        });
+        let (width, height) = image.dimensions();
+        let (data, payload) = if self.shared_memory {
+            (image.into_raw(), Payload::RgbaShared(width, height))
+        } else {
+            let packed = miniz_oxide::deflate::compress_to_vec_zlib(image.as_raw(), 1);
+            (
+                STANDARD.encode(packed).into_bytes(),
+                Payload::RgbaZlib(width, height),
+            )
+        };
+        let ready = Some(Ready {
+            serial: self.serial,
+            key: self.key,
+            data,
+            payload,
+        });
         Encoded {
             surface: self.surface,
             serial: self.serial,
@@ -1136,6 +1137,47 @@ mod tests {
                 protocol != GraphicsProtocol::Kitty
             );
             assert!(app.graphics.active.is_empty());
+        }
+    }
+
+    #[test]
+    fn hands_use_the_style_and_size_of_the_cover() {
+        for (palette, scale, layer, text) in [
+            (GlyphPalette::AsciiMini, 1.0, ArtLayer::Mini, true),
+            (GlyphPalette::Mini, 1.0, ArtLayer::MiniAlone, false),
+            (GlyphPalette::AsciiMini, 3.0, ArtLayer::Fine(300), false),
+            (GlyphPalette::Mini, 5.0, ArtLayer::Fine(500), false),
+        ] {
+            let (mut app, _, _) = App::for_test(AppConfig::default());
+            app.config.glyph_palette = palette;
+            app.config.art_scale = scale;
+            app.config.cover_mode = CoverMode::StaticGlow;
+            app.config.visualizer_mode = crate::core::types::VisualizerMode::Off;
+            app.graphics
+                .set_caps(manager(GraphicsProtocol::Kitty).caps());
+            app.view_mode = PlayerView::CoverOnly;
+            app.toggle_zen_hands();
+            let (jobs, done) = control_worker(&mut app.graphics);
+            let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+            terminal.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+            let mut layers = Vec::new();
+            for job in jobs.try_iter() {
+                layers.push((job.surface, job.key.layer));
+                done.send(job.encode()).unwrap();
+            }
+            for surface in [Surface::Cover, Surface::HandLeft, Surface::HandRight] {
+                assert!(layers.contains(&(surface, Some(layer))), "{palette:?} {scale}");
+            }
+            terminal.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            for hand in [Surface::HandLeft, Surface::HandRight] {
+                let rect = app.graphics.wanted[&hand].rect;
+                let letters = rect
+                    .positions()
+                    .filter(|at| buffer[*at].symbol() != " ")
+                    .count();
+                assert_eq!(letters > 0, text, "{palette:?} {scale} {hand:?}");
+            }
         }
     }
 
