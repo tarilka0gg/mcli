@@ -70,6 +70,12 @@ impl std::fmt::Debug for ScTrackItem {
 }
 
 impl ScTrackItem {
+    /// The bare id, also when SoundCloud gave `soundcloud:tracks:123`.
+    pub fn number(&self) -> String {
+        let digits: String = self.id.chars().filter(char::is_ascii_digit).collect();
+        if digits.is_empty() { self.id.clone() } else { digits }
+    }
+
     pub fn track_id(&self) -> TrackId {
         let mut hasher = DefaultHasher::new();
         "sc:".hash(&mut hasher);

@@ -27,6 +27,7 @@ struct TerminalSession {
     protocol: GraphicsProtocol,
     enhanced_input: bool,
     enhanced_keyboard: bool,
+    keypad: bool,
 }
 
 impl Drop for TerminalSession {
@@ -40,6 +41,9 @@ impl Drop for TerminalSession {
         }
         if self.enhanced_keyboard {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
+        }
+        if self.keypad {
+            let _ = io::Write::write_all(&mut stdout, b"\x1b>");
         }
         let _ = execute!(stdout, LeaveAlternateScreen, Show);
         let _ = disable_raw_mode();
@@ -212,6 +216,12 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
                     app.set_status(format!("Enhanced terminal input unavailable: {error}"))
                 }
             }
+        }
+        // Without that protocol st sends Delete as F1 and Ctrl+Delete as the
+        // start of a mouse report, unless the keypad is in application mode.
+        if !session.enhanced_keyboard {
+            io::Write::write_all(terminal.backend_mut(), b"\x1b=")?;
+            session.keypad = true;
         }
         session.protocol = caps.protocol();
         app.graphics.set_caps(caps);

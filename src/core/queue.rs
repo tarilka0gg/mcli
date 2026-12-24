@@ -111,6 +111,23 @@ impl QueueState {
         }
     }
 
+    /// Takes out the entries of deleted files; the current one stays.
+    pub fn forget(&mut self, gone: impl Fn(&QueueEntry) -> bool) {
+        self.revision += 1;
+        let current = self.current().map(|entry| entry.id);
+        self.entries
+            .retain(|entry| Some(entry.id) == current || !gone(entry));
+        self.position = self
+            .entries
+            .iter()
+            .position(|entry| Some(entry.id) == current);
+        let mut slots: Vec<_> = (0..self.entries.len()).collect();
+        slots.sort_by_key(|&index| self.entries[index].original_slot);
+        for (slot, index) in slots.into_iter().enumerate() {
+            self.entries[index].original_slot = slot;
+        }
+    }
+
     pub fn transition(&self, pos: usize, token: RequestId) -> Option<QueueTransition> {
         Some(QueueTransition {
             token,

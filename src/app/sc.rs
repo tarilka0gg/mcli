@@ -98,6 +98,15 @@ impl App {
         self.load_sc_section_if_needed();
     }
 
+    /// The worker needs the login before it can change the account; it is
+    /// otherwise read when the SoundCloud tab first opens.
+    pub(super) fn ensure_sc_session(&mut self) {
+        if !self.sc.session_loaded {
+            self.sc.session_loaded = true;
+            let _ = self.sc_req_tx.send(ScRequest::LoadSession);
+        }
+    }
+
     pub fn set_sc_section(&mut self, section: ScSection) {
         if self.sc.section == section {
             if section == ScSection::Playlists && self.sc.open_playlist.is_some() {
@@ -393,6 +402,7 @@ impl App {
                             self.sc.error = None;
                             self.sc.likes_loaded = true;
                             self.sc.likes_tracks = tracks;
+                            self.order_sc_lists();
                             self.sc.clamp_selection();
                         }
                         Err(err) => {
@@ -433,6 +443,7 @@ impl App {
                         Ok(tracks) => {
                             self.sc.error = None;
                             self.sc.open_playlist = Some((playlist_id, title, tracks));
+                            self.order_sc_lists();
                             self.sc.selected = 0;
                             self.sc.scroll = 0;
                         }
@@ -442,6 +453,14 @@ impl App {
                         }
                     }
                 }
+                ScResponse::SongEdited {
+                    id,
+                    title,
+                    item,
+                    edit,
+                    places,
+                    result,
+                } => self.song_edited(id, title, item, edit, places, result),
                 ScResponse::TrackResolved {
                     request_id,
                     item,

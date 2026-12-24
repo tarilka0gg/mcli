@@ -53,14 +53,14 @@ fn draw_track_info(frame: &mut Frame, app: &App, artist_area: Rect, title_area: 
         artist_area,
     );
 
-    let show_badge = !badge.is_empty() && cells(&badge).saturating_add(6) <= title_area.width;
-    let title_width = if show_badge {
-        title_area.width - cells(&badge) - 2
-    } else {
-        title_area.width
-    };
+    // The name comes first: the badge only takes what a whole title leaves.
+    let show_badge = !badge.is_empty()
+        && cells(title)
+            .saturating_add(cells(&badge))
+            .saturating_add(2)
+            <= title_area.width;
     let mut spans = vec![Span::styled(
-        fit_cells(title, title_width),
+        fit_cells(title, title_area.width),
         Style::default()
             .fg(Color::White)
             .add_modifier(Modifier::BOLD),

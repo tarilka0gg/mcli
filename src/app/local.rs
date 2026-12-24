@@ -124,9 +124,9 @@ pub struct LocalState {
     directories: BTreeSet<PathBuf>,
     playlist_files: BTreeSet<PathBuf>,
     imported: Vec<PlaylistEntry>,
-    external_tracks: HashMap<TrackId, TrackMeta>,
+    pub(super) external_tracks: HashMap<TrackId, TrackMeta>,
     scan_ids: HashSet<TrackId>,
-    recent_downloads: HashSet<TrackId>,
+    pub(super) recent_downloads: HashSet<TrackId>,
     pub(super) generation: u64,
     pub(super) cache_path: Option<PathBuf>,
     pub(super) download_dir: Option<PathBuf>,
@@ -463,6 +463,18 @@ impl App {
                     &mut self.local.external_tracks,
                 ));
             }
+        }
+
+        if self.marks.has_top() {
+            // Folders and albums keep their place above the songs.
+            rows.sort_by_cached_key(|row| match row.key {
+                LocalRowKey::Back | LocalRowKey::Open(_) => (0, 0),
+                _ => row
+                    .track
+                    .and_then(|id| self.local_track(id))
+                    .and_then(|track| self.marks.rank(&crate::core::marks::song_key(track)))
+                    .map_or((2, 0), |rank| (1, rank)),
+            });
         }
 
         let query = search_fold(self.local.search().as_str());

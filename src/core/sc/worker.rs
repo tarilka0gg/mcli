@@ -1,4 +1,5 @@
 use super::api::{ResolvedScAudio, ScApi};
+use super::edit::{Lists, Place};
 use super::model::{ScPlaylist, ScTrackItem, ScUser};
 use super::secrets::{ScSecretStore, StoredScSession};
 use crate::core::types::RequestId;
@@ -35,6 +36,22 @@ pub enum ScRequest {
         request_id: RequestId,
         item: ScTrackItem,
     },
+    /// Take a song out of the account, or move it to the top there.
+    EditSong {
+        id: String,
+        title: String,
+        /// The song itself, if it is known, to show it in the likes.
+        item: Option<ScTrackItem>,
+        lists: Lists,
+        edit: SongEdit,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SongEdit {
+    Remove,
+    /// `add`: like the song if it is not liked.
+    Top { add: bool },
 }
 
 pub enum ScResponse {
@@ -64,6 +81,15 @@ pub enum ScResponse {
         request_id: RequestId,
         item: ScTrackItem,
         result: Result<ResolvedScAudio, String>,
+    },
+    SongEdited {
+        id: String,
+        title: String,
+        item: Option<ScTrackItem>,
+        edit: SongEdit,
+        /// The lists that did change, even when `result` is an error.
+        places: Vec<Place>,
+        result: Result<String, String>,
     },
 }
 
@@ -226,6 +252,26 @@ fn serve(
                     request_id,
                     playlist_id,
                     title,
+                    result,
+                });
+            }
+            ScRequest::EditSong {
+                id,
+                title,
+                item,
+                lists,
+                edit,
+            } => {
+                let (places, result) = match edit {
+                    SongEdit::Remove => api.remove_song(&id, &lists),
+                    SongEdit::Top { add } => api.song_on_top(&id, &lists, add),
+                };
+                let _ = res_tx.send(ScResponse::SongEdited {
+                    id,
+                    title,
+                    item,
+                    edit,
+                    places,
                     result,
                 });
             }

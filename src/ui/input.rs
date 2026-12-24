@@ -196,6 +196,14 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if key.code == KeyCode::Delete
+        && key.kind == KeyEventKind::Press
+        && key.modifiers == KeyModifiers::CONTROL
+        && !app.show_help
+    {
+        app.delete_song(true);
+        return;
+    }
     let Some(code) = code else {
         return;
     };
@@ -349,6 +357,8 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('L') if app.active_tab == SourceTab::SoundCloud => {
             app.open_sc_auth_dialog();
         }
+        KeyCode::Delete if key.modifiers.is_empty() => app.delete_song(false),
+        KeyCode::Char('u') => app.song_to_top(),
         KeyCode::Char('s') => app.cycle_sort(false),
         KeyCode::Char('S') => app.cycle_sort(true),
         KeyCode::Char('1') => app.switch_tab(SourceTab::Local),

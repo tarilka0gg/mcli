@@ -2,6 +2,7 @@ mod background;
 pub mod local;
 pub mod playlists;
 pub mod sc;
+mod songs;
 mod transport;
 
 use self::local::{LocalRow, LocalState};
@@ -99,6 +100,7 @@ pub struct App {
     pub visible_ids: Vec<TrackId>,
     pub local_rows: Vec<LocalRow>,
     pub local: LocalState,
+    marks: crate::core::marks::Marks,
     pub playlists: playlists::PlaylistState,
     pub selected_idx: usize,
     pub list_scroll: usize,
@@ -190,6 +192,9 @@ impl App {
         app.config_save_error = config_error;
         app.local.download_dir = Some(crate::config::app_data_dir().join("downloads"));
         app.local.cache_path = Some(library_cache_path());
+        app.marks = crate::core::marks::Marks::load(
+            crate::config::app_data_dir().join(crate::core::marks::FILE),
+        );
         app.playlists = playlists::PlaylistState::load(
             crate::config::app_data_dir().join("imported-playlists.json"),
         );
@@ -242,6 +247,7 @@ impl App {
             active_tab: config.active_tab,
             view_mode: Self::configured_view(&config),
             local: LocalState::new(config.local_view),
+            marks: Default::default(),
             playlists: playlists::PlaylistState::default(),
             sc: ScState::default(),
             sc_req_tx,

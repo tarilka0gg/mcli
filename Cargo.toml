@@ -54,6 +54,7 @@ csv = "=1.4.0"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 cpal = { version = "=0.18.2", default-features = false }
+trash = "=5.4.2"
 
 [target.'cfg(all(target_os = "android", not(target_has_atomic = "64")))'.dependencies]
 portable-atomic = "=1.15.0"

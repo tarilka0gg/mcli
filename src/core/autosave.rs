@@ -2,6 +2,7 @@
 //! the music folder, and SoundCloud likes and playlists can be mirrored into
 //! `SoundCloud/Likes` and `SoundCloud/Playlists/<name>`.
 
+use crate::core::marks::{self, Marks};
 use crate::core::sc::api::{NO_STREAM, ScApi};
 use crate::core::sc::model::ScTrackItem;
 use crate::core::sc::save::{
@@ -64,6 +65,9 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
     while let Ok(job) = jobs.recv() {
         match job {
             SaveJob::PlayedSc { item, root } => {
+                if deleted_songs(&config_dir).is_deleted(&item.number()) {
+                    continue;
+                }
                 load_token(&store, &mut api);
                 let known = vec![root.join(SC_FOLDER)];
                 let saved = save_track(&mut api, &item, &root, "SoundCloud", None, &known);
@@ -82,6 +86,11 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
             }
         }
     }
+}
+
+/// Songs the user deleted here stay away.
+fn deleted_songs(config_dir: &std::path::Path) -> Marks {
+    Marks::load(config_dir.join(marks::FILE))
 }
 
 fn load_token(store: &ScSecretStore, api: &mut ScApi) {
@@ -143,11 +152,16 @@ fn sync_soundcloud(
         let _ = events.send(SaveEvent::Status(text));
     };
     let base = root.join(SC_FOLDER);
+    let deleted = deleted_songs(config_dir);
+    let wanted = |mut tracks: Vec<ScTrackItem>| {
+        tracks.retain(|item| !deleted.is_deleted(&item.number()));
+        tracks
+    };
     let mut tally = Tally::default();
 
     status("SoundCloud: loading likes…".into());
     match api.likes_all() {
-        Ok(likes) => save_all(api, &likes, base.join("Likes"), "Likes", &mut tally, events),
+        Ok(likes) => save_all(api, &wanted(likes), base.join("Likes"), "Likes", &mut tally, events),
         Err(err) => {
             status(err);
             return;
@@ -159,7 +173,7 @@ fn sync_soundcloud(
         Ok(playlists) => {
             for playlist in playlists {
                 let tracks = match api.playlist_tracks(&playlist.id) {
-                    Ok(tracks) => tracks,
+                    Ok(tracks) => wanted(tracks),
                     Err(_) => {
                         tally.failed += playlist.track_count as usize;
                         continue;

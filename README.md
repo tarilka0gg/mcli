@@ -111,6 +111,9 @@ music ~/Music    # a specific folder
 | `Tab` `F` | Player views; `Esc` goes back |
 | `V` `G` `E` | Cover motion / cover style / visualizer |
 | `Shift+L` | Log in to SoundCloud (when logged in: account box, `Shift+X` signs out) |
+| `u` | Move the song to the top of the lists in mcli, and on SoundCloud (your likes or your own playlist) when SoundCloud lets apps do it. Again on the first song: back to its place |
+| `Delete` | Delete the song from this computer (all saved copies go to the trash, and `D` does not download it again) |
+| `Ctrl+Delete` | The same, and take it out of your SoundCloud likes and playlist |
 | `D` | On the SoundCloud tab: download likes and playlists |
 | `T` | Attach lyrics to a local track |
 | `O` | Settings (folder, output, equalizer, SoundCloud, Discord) |

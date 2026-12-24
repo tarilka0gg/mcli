@@ -26,8 +26,7 @@ impl SaveOutcome {
 
 /// `[sc-123]`: the marker that makes a saved file recognisable on the next run.
 pub fn marker(item: &ScTrackItem) -> String {
-    let digits: String = item.id.chars().filter(char::is_ascii_digit).collect();
-    format!("[sc-{}]", if digits.is_empty() { &item.id } else { &digits })
+    format!("[sc-{}]", item.number())
 }
 
 pub fn file_stem(item: &ScTrackItem) -> String {

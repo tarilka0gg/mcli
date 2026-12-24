@@ -263,14 +263,12 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
                     .map(format_time_ms)
                     .unwrap_or_else(|| "--:--".to_string());
                 let badge = t.quality_badge();
-                let right = format!("  {badge}  {dur}");
-                let right_w = usize::from(cells(&right));
-                let left_budget = total_w.saturating_sub(right_w + 2);
-                let (title, artist) = if row.label.is_empty() {
-                    title_and_artist(&t.title, &t.artist, left_budget)
+                let (name, artist) = if row.label.is_empty() {
+                    (&t.title, t.artist.as_str())
                 } else {
-                    title_and_artist(&row.label, "", left_budget)
+                    (&row.label, "")
                 };
+                let (title, artist, right) = track_columns(name, artist, &badge, &dur, total_w);
 
                 let row_style = if is_selected {
                     Style::default()
@@ -347,20 +345,52 @@ fn draw_local_list(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_stateful_widget(List::new(items), area, &mut state);
 }
 
+/// The columns of a local track. A title that does not fit takes the place of
+/// the quality badge: the name matters more than the bitrate.
+fn track_columns(
+    title: &str,
+    artist: &str,
+    badge: &str,
+    dur: &str,
+    total_w: usize,
+) -> (String, String, String) {
+    const MARKER: usize = 2;
+    let width = |text: &str| usize::from(cells(text));
+    let short = format!("  {dur}");
+    let right = format!("  {badge}{short}");
+    let budget = total_w.saturating_sub(width(&right) + MARKER);
+    let artist_w = artist_width(artist, budget);
+    let title_w = budget - artist_w - if artist_w > 0 { 2 } else { 0 };
+    if width(title) <= title_w {
+        let (title, artist) = columns(title, artist, budget, artist_w);
+        return (title, artist, right);
+    }
+    let budget = total_w.saturating_sub(width(&short) + MARKER);
+    let (title, artist) = columns(title, artist, budget, artist_w);
+    (title, artist, short)
+}
+
 /// Lays out a track row as a title column followed by an artist column on
 /// the right; both are padded so the columns line up. Narrow rows show only
 /// the title.
 pub(crate) fn title_and_artist(title: &str, artist: &str, width: usize) -> (String, String) {
+    columns(title, artist, width, artist_width(artist, width))
+}
+
+fn artist_width(artist: &str, width: usize) -> usize {
+    if width >= 40 && !artist.trim().is_empty() {
+        (width / 3).clamp(10, 28)
+    } else {
+        0
+    }
+}
+
+fn columns(title: &str, artist: &str, width: usize, artist_w: usize) -> (String, String) {
     let pad = |text: String, to: usize| {
         let used = usize::from(cells(&text));
         text + &" ".repeat(to.saturating_sub(used))
     };
     let artist = artist.trim();
-    let artist_w = if width >= 40 && !artist.is_empty() {
-        (width / 3).clamp(10, 28)
-    } else {
-        0
-    };
     if artist_w == 0 {
         return (pad(truncate_width(title, width), width), String::new());
     }
@@ -380,4 +410,25 @@ fn truncate_width(s: &str, max_w: usize) -> String {
     }
     let budget = u16::try_from(max_w - 1).unwrap_or(u16::MAX);
     format!("{}…", fit_cells(s, budget))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_title_takes_the_place_of_the_badge() {
+        let row = |title: &str, width| track_columns(title, "Artist", "AAC 160k", "3:05", width);
+        let long = "a title of exactly forty-six cells in this row";
+        for (title, width, badge) in [("short", 80, true), (long, 80, false), (long, 120, true)] {
+            let (shown, artist, right) = row(title, width);
+            assert_eq!(right.contains("AAC"), badge, "{title} {width}");
+            assert!(right.ends_with("3:05"));
+            assert_eq!(shown.trim_end(), title, "{width}");
+            let used = [&shown, &artist, &right].map(|part| usize::from(cells(part)));
+            assert_eq!(used.iter().sum::<usize>() + 2, width, "the row is full");
+        }
+        assert!(row(&long.repeat(3), 80).0.contains('…'));
+        row("tiny", 5);
+    }
 }

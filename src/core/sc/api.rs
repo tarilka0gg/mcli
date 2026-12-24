@@ -57,7 +57,12 @@ pub struct ScApi {
     /// SoundCloud's API and token addresses; tests point them at a fake server.
     pub(super) api_base: String,
     pub(super) token_url: String,
+    /// SoundCloud's bot protection asked for a browser: no new likes until then.
+    pub(super) likes_blocked: Option<std::time::Instant>,
 }
+
+/// SoundCloud answered a change with its puzzle for browsers.
+pub(super) const BROWSER_CHECK: &str = "SoundCloud only allows this in a browser right now";
 
 impl ScApi {
     /// A second client with the same login, for parallel downloads.
@@ -87,6 +92,7 @@ impl ScApi {
             store: None,
             api_base: API.into(),
             token_url: session::TOKEN_URL.into(),
+            likes_blocked: None,
         }
     }
 
@@ -236,7 +242,7 @@ impl ScApi {
             .to_string())
     }
 
-    fn get_json(
+    pub(super) fn get_json(
         &mut self,
         path_or_url: &str,
         params: &[(&str, &str)],
@@ -272,6 +278,66 @@ impl ScApi {
         Err("SoundCloud rejected the request".into())
     }
 
+    /// A request that changes the account; answers with the HTTP status.
+    pub(super) fn write(
+        &mut self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<u16, String> {
+        if self.token.as_deref().is_some_and(session::needs_refresh) {
+            self.renew(false)?;
+        }
+        let mut renewed = false;
+        loop {
+            let Some(token) = self.token.clone() else {
+                return Err("not logged in to SoundCloud (Shift+L)".into());
+            };
+            let client_id = self.ensure_client_id()?;
+            let url = api_url(&self.api_base, path, &client_id, &[])?;
+            let auth = if token.starts_with("Bearer ") {
+                token
+            } else {
+                format!("OAuth {token}")
+            };
+            let request = ureq::http::Request::builder()
+                .method(method)
+                .uri(url)
+                .header("Authorization", auth)
+                .header("Origin", "https://soundcloud.com")
+                .header("Referer", WEB)
+                .header("Content-Type", "application/json")
+                .body(body.map(Value::to_string).unwrap_or_default())
+                .map_err(|_| "Invalid SoundCloud address")?;
+            let request = self
+                .agent
+                .configure_request(request)
+                .http_status_as_error(false)
+                .allow_non_standard_methods(true)
+                .build();
+            let mut response = self
+                .agent
+                .run(request)
+                .map_err(|_| "SoundCloud is unreachable. Check your internet or VPN")?;
+            let status = response.status().as_u16();
+            if status == 401 && !renewed && self.store.is_some() {
+                renewed = true;
+                self.renew(true)?;
+                continue;
+            }
+            // Its bot protection answers 403 with the address of a puzzle.
+            if status == 403
+                && response
+                    .body_mut()
+                    .read_json::<Value>()
+                    .is_ok_and(|reply| reply.get("url").is_some())
+            {
+                return Err(BROWSER_CHECK.into());
+            }
+            return Ok(status);
+        }
+    }
+
     pub fn me(&mut self) -> Result<ScUser, String> {
         if self.token.is_none() {
             return Err("SoundCloud: sign in with an OAuth token (press L)".into());
@@ -283,7 +349,7 @@ impl ScApi {
         Ok(user)
     }
 
-    fn ensure_user_id(&mut self) -> Result<String, String> {
+    pub(super) fn ensure_user_id(&mut self) -> Result<String, String> {
         if let Some(id) = &self.user_id {
             return Ok(id.clone());
         }
@@ -459,6 +525,17 @@ impl ScApi {
             }
         }
         Ok(playlists)
+    }
+
+    /// The user's own playlists, without the liked ones.
+    pub(super) fn own_playlists(&mut self) -> Result<Vec<ScPlaylist>, String> {
+        let user_id = self.ensure_user_id()?;
+        let value = self.get_json(
+            &format!("/users/{user_id}/playlists"),
+            &[("limit", "200"), ("linked_partitioning", "1")],
+            true,
+        )?;
+        Ok(collection(&value).iter().filter_map(parse_playlist).collect())
     }
 
     pub fn playlist_tracks(&mut self, playlist_id: &str) -> Result<Vec<ScTrackItem>, String> {
@@ -822,7 +899,7 @@ fn with_client_id(href: &str, client_id: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-fn collection(value: &Value) -> &[Value] {
+pub(super) fn collection(value: &Value) -> &[Value] {
     value
         .get("collection")
         .and_then(Value::as_array)
@@ -830,7 +907,7 @@ fn collection(value: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-fn json_id(value: Option<&Value>) -> Option<String> {
+pub(super) fn json_id(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::Number(n) => Some(n.to_string()),
         Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
@@ -1054,7 +1131,7 @@ pub fn token_candidates(raw: &str) -> Vec<String> {
     out
 }
 
-fn sc_http_error(status: u16) -> String {
+pub(super) fn sc_http_error(status: u16) -> String {
     match status {
         401 | 403 => format!("SoundCloud: sign-in required (L) or access restricted (HTTP {status})"),
         404 => "SoundCloud: track or collection not found".into(),

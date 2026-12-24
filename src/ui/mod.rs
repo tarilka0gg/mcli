@@ -263,6 +263,8 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from("  click 'view'      change player view"),
         Line::from("  v / g / e         cover · ASCII/Pixel/HD · visualizer"),
         Line::from("  h                 hands in Zen, cover centered"),
+        Line::from("  u                 move the song to the top, here and on SoundCloud"),
+        Line::from("  del / ctrl+del    delete the song here / from SoundCloud too"),
         Line::from("  d                 on SoundCloud: download likes and playlists"),
         Line::from("  shift+l           SoundCloud login / account"),
         #[cfg(windows)]
