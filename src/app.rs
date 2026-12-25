@@ -3,10 +3,12 @@ pub mod local;
 pub mod playlists;
 pub mod sc;
 mod songs;
+pub mod spotify;
 mod transport;
 
 use self::local::{LocalRow, LocalState};
 use self::sc::ScState;
+use self::spotify::SpotifyState;
 use self::transport::Transport;
 use crate::config::{
     AppConfig, LibraryOrigin, StartupLibrary, library_cache_path, load_config, normalize_roots,
@@ -109,6 +111,7 @@ pub struct App {
     transport: Transport,
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
+    pub spotify: SpotifyState,
     savers: crate::core::autosave::Savers,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
     pending_stream_meta: Option<TrackMeta>,
@@ -146,7 +149,11 @@ pub struct App {
 
 impl App {
     pub fn new(cli_paths: Vec<PathBuf>, terminal_compatibility: bool) -> Result<Self, String> {
-        let (config, config_error) = load_config();
+        let (mut config, config_error) = load_config();
+        let spotify_account = SpotifyState::saved_account(&crate::config::app_data_dir());
+        if config.active_tab == SourceTab::Spotify && spotify_account.is_none() {
+            config.active_tab = SourceTab::Local;
+        }
         let (startup_tx, library_startup) = crossbeam_channel::bounded(1);
         let startup_config = config.clone();
         std::thread::Builder::new()
@@ -186,6 +193,7 @@ impl App {
             .audio
             .cmd_tx
             .send(AudioCommand::SetEqualizer(app.config.equalizer));
+        app.spotify.account = spotify_account;
         app.refresh_discord();
         app.terminal_compatibility = terminal_compatibility;
         app.library_startup = library_startup;
@@ -245,13 +253,14 @@ impl App {
             saved_config: config.clone(),
             zen_hands: config.zen_hands,
             active_tab: config.active_tab,
-            view_mode: Self::configured_view(&config),
+            view_mode: *config.clone().view(),
             local: LocalState::new(config.local_view),
             marks: Default::default(),
             playlists: playlists::PlaylistState::default(),
             sc: ScState::default(),
             sc_req_tx,
             sc_res_rx,
+            spotify: SpotifyState::new(crate::config::app_data_dir()),
             savers: crate::core::autosave::spawn_savers(crate::config::app_data_dir()),
             config,
             config_save_error: None,
@@ -423,8 +432,9 @@ impl App {
             self.finish_library_startup(startup);
         }
         self.poll_sc();
+        self.poll_spotify();
         self.poll_playlist_import();
-        self.snapshot = self.audio.snapshot();
+        self.snapshot = self.player_snapshot();
         self.refresh_pause_request();
         let mut refresh_library = false;
         while let Ok(event) = self.savers.events.try_recv() {
@@ -446,7 +456,7 @@ impl App {
         }
 
         // Drain audio events
-        while let Ok(evt) = self.audio.evt_rx.try_recv() {
+        while let Some(evt) = self.next_audio_event() {
             match evt {
                 AudioEvent::Opened { request_id, .. } => self.handle_opened(request_id),
                 AudioEvent::TrackChanged {
@@ -550,16 +560,21 @@ impl App {
             self.lyrics_scroll = 0;
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
             if let Some(meta) = self.current_track().cloned() {
-                self.lyrics = LyricsState::Loading;
-                let _ = self.lyrics_req_tx.try_send(LyricsRequest {
-                    revision: self.lyrics_revision,
-                    track_id: meta.id,
-                    source: meta.source,
-                    artist: meta.artist,
-                    title: meta.title,
-                    album: meta.album,
-                    duration_ms: meta.duration_ms,
-                });
+                // Spotify does not allow looking up its songs elsewhere
+                if matches!(meta.source, TrackSource::Spotify { .. }) {
+                    self.lyrics = LyricsState::Unavailable;
+                } else {
+                    self.lyrics = LyricsState::Loading;
+                    let _ = self.lyrics_req_tx.try_send(LyricsRequest {
+                        revision: self.lyrics_revision,
+                        track_id: meta.id,
+                        source: meta.source,
+                        artist: meta.artist,
+                        title: meta.title,
+                        album: meta.album,
+                        duration_ms: meta.duration_ms,
+                    });
+                }
             } else {
                 self.lyrics = LyricsState::Idle;
             }
@@ -640,6 +655,20 @@ impl App {
                     None => self.set_status("The playing track is not in this list"),
                 }
             }
+            QueueSource::Spotify(song) => {
+                self.switch_tab(SourceTab::Spotify);
+                self.show_split();
+                let index = match self.spotify.shown() {
+                    spotify::Shown::Songs(list) => {
+                        list.items.iter().position(|other| other.id == song.id)
+                    }
+                    spotify::Shown::Playlists(_) => None,
+                };
+                match index {
+                    Some(index) => self.spotify.selected = index,
+                    None => self.set_status("The playing track is not in this list"),
+                }
+            }
             QueueSource::Local | QueueSource::ImportedLocal(_) => {
                 self.switch_tab(SourceTab::Local);
                 self.show_split();
@@ -675,10 +704,7 @@ impl App {
     fn set_volume(&mut self, volume: f32) {
         let next = volume.clamp(0.0, 1.0);
         self.config.volume = (next * 100.0).round() / 100.0;
-        let _ = self
-            .audio
-            .cmd_tx
-            .send(AudioCommand::SetVolume(self.config.volume));
+        self.send_volume(self.config.volume);
         self.persist_config();
     }
 
@@ -815,7 +841,7 @@ impl App {
 
     fn set_player_view(&mut self, view: PlayerView) {
         self.view_mode = view;
-        self.config.tab_views[self.active_tab as usize] = view;
+        *self.config.view() = view;
         if let Some(layout) = view.zen_layout() {
             self.config.zen_layout = layout;
         }
@@ -828,6 +854,7 @@ impl App {
             || self.show_folder_picker
             || self.show_help
             || self.sc.auth_dialog.is_some()
+            || self.spotify.dialog.is_some()
             || self.playlists.screen.is_some()
             || self.lyrics_attachment.is_some()
     }
@@ -942,6 +969,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.local.search(),
             SourceTab::SoundCloud => &self.sc.search,
+            SourceTab::Spotify => &self.spotify.search,
         }
     }
 
@@ -949,29 +977,29 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.local.search_mut(),
             SourceTab::SoundCloud => &mut self.sc.search,
+            SourceTab::Spotify => &mut self.spotify.search,
         }
     }
 
     pub fn switch_tab(&mut self, tab: SourceTab) {
-        if self.active_tab == tab {
+        let hidden = tab == SourceTab::Spotify && self.spotify.account.is_none();
+        if self.active_tab == tab || hidden {
             return;
         }
         self.hitboxes.invalidate();
         self.active_tab = tab;
         self.config.active_tab = tab;
-        self.view_mode = Self::configured_view(&self.config);
+        self.view_mode = *self.config.view();
         self.search_focused = false;
         self.persist_config();
         self.initialize_active_tab();
     }
 
-    fn configured_view(config: &AppConfig) -> PlayerView {
-        config.tab_views[config.active_tab as usize]
-    }
-
     fn initialize_active_tab(&mut self) {
-        if self.active_tab == SourceTab::SoundCloud {
-            self.init_sc_tab();
+        match self.active_tab {
+            SourceTab::Local => {}
+            SourceTab::SoundCloud => self.init_sc_tab(),
+            SourceTab::Spotify => self.load_spotify_section(),
         }
     }
 
@@ -980,6 +1008,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::SoundCloud => self.submit_sc_search(),
+            SourceTab::Spotify => self.submit_spotify_search(),
         }
     }
 
@@ -987,6 +1016,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.play_selected(),
             SourceTab::SoundCloud => self.sc_activate(),
+            SourceTab::Spotify => self.spotify_activate(),
         }
     }
 
@@ -1144,6 +1174,7 @@ impl App {
         match self.active_tab {
             SourceTab::Local => self.move_selection(delta),
             SourceTab::SoundCloud => self.move_sc_selection(delta),
+            SourceTab::Spotify => self.move_spotify_selection(delta),
         }
     }
 
@@ -1161,6 +1192,13 @@ impl App {
                 if idx < self.sc.visible_len() {
                     self.sc.selected = idx;
                     self.sc_activate();
+                }
+            }
+            SourceTab::Spotify => {
+                let idx = self.spotify.scroll + row;
+                if idx < self.spotify.visible_len() {
+                    self.spotify.selected = idx;
+                    self.spotify_activate();
                 }
             }
         }
@@ -1214,6 +1252,7 @@ impl App {
         self.scan_cancel.store(true, Ordering::Relaxed);
         self.transport = transport::Transport::default();
         self.persist_config();
+        self.spotify.stop_players();
         self.audio.shutdown();
         self.config_save_error.as_deref()
     }

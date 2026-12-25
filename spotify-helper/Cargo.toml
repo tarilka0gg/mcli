@@ -1,0 +1,24 @@
+[package]
+name = "mcli-spotify"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Plays Spotify songs for mcli through librespot, in a program of its own"
+
+# Not part of the player's own build: it brings an async runtime and a second
+# TLS stack, and only people who sign in to Spotify need it.
+[workspace]
+
+[dependencies]
+librespot-core = { git = 'https://github.com/librespot-org/librespot', rev = '15e02e86c72d96dd39d548e3749f00abe39ffdde', default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-playback = { git = 'https://github.com/librespot-org/librespot', rev = '15e02e86c72d96dd39d548e3749f00abe39ffdde', default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-protocol = { git = 'https://github.com/librespot-org/librespot', rev = '15e02e86c72d96dd39d548e3749f00abe39ffdde', default-features = false }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

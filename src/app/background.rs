@@ -19,6 +19,7 @@ impl App {
                 .get(self.selected_idx)
                 .is_some_and(|row| row.track.is_some()),
             SourceTab::SoundCloud => self.sc.visible_len() > 0,
+            SourceTab::Spotify => self.spotify.visible_len() > 0,
         };
         Snapshot {
             track_id: entry.map(|entry| entry.id.media_track_id()),

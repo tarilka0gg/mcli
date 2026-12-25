@@ -66,7 +66,12 @@ $explicitName = $PSBoundParameters.ContainsKey("CommandName")
         Assert-MusicDirectory $data
         Assert-MusicDirectory $lyrics
         Assert-MusicDirectory $helpers
-        $files = @("config.json", "config.lock", "library_cache.json", "ytm-session") |
+        # Soloist, its key and its Spotify login
+        $soloist = Join-Path $data "soloist"
+        Assert-MusicDirectory $soloist
+        if (Test-Path -LiteralPath $soloist) { Remove-Item -LiteralPath $soloist -Recurse -Force }
+        $files = @("config.json", "config.lock", "library_cache.json", "ytm-session",
+            "spotify-session", "spotify-session.lock", "spotify.log") |
             ForEach-Object { Join-Path $data $_ }
         $files += Join-Path $helpers "yt-dlp.exe"
         if (Test-Path -LiteralPath $lyrics) {

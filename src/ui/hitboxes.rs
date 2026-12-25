@@ -26,7 +26,7 @@ pub enum HitAction {
     PlayerView,
     Progress,
     Tab(SourceTab),
-    ScSection(crate::core::sc::model::ScSection),
+    ListSection(crate::core::sc::model::ScSection),
     LocalTab(LocalView),
     LocalBreadcrumb(usize),
     PlayFolder,

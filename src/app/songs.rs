@@ -72,6 +72,7 @@ impl App {
             let entry = self.queue.current()?;
             return match &entry.source {
                 QueueSource::SoundCloud(item) => Some(Song::SoundCloud(item.clone())),
+                QueueSource::Spotify(_) => None,
                 QueueSource::ImportedLocal(track) => Some(Song::Local(Box::new((**track).clone()))),
                 QueueSource::Local => {
                     Some(Song::Local(Box::new(self.local_track(entry.track_id)?.clone())))
@@ -87,7 +88,17 @@ impl App {
                 let item = self.sc.current_tracks()?.get(self.sc.selected)?;
                 Some(Song::SoundCloud(item.clone()))
             }
+            SourceTab::Spotify => None,
         }
+    }
+
+    /// Spotify songs are only played here, not saved, sorted or deleted.
+    fn picked_spotify(&self) -> bool {
+        if self.view_mode == PlayerView::Split {
+            return self.active_tab == SourceTab::Spotify;
+        }
+        let source = self.queue.current().map(|entry| &entry.source);
+        matches!(source, Some(QueueSource::Spotify(_)))
     }
 
     /// The song's files: every saved copy of a SoundCloud song (Likes,
@@ -128,7 +139,11 @@ impl App {
     /// song also leaves the SoundCloud likes and playlists.
     pub fn delete_song(&mut self, account: bool) {
         let Some(song) = self.picked_song() else {
-            self.set_status("Select a song to delete");
+            self.set_status(if self.picked_spotify() {
+                "Spotify songs are only played here: remove them in the Spotify app"
+            } else {
+                "Select a song to delete"
+            });
             return;
         };
         let title = short(song.title());
@@ -225,7 +240,11 @@ impl App {
     /// list. On a song that is first here already: back to its own place.
     pub fn song_to_top(&mut self) {
         let Some(song) = self.picked_song() else {
-            self.set_status("Select a song to move to the top");
+            self.set_status(if self.picked_spotify() {
+                "Spotify lists keep the order they have at Spotify"
+            } else {
+                "Select a song to move to the top"
+            });
             return;
         };
         let (title, key) = (short(song.title()), song.key());

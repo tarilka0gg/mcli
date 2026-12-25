@@ -1,4 +1,5 @@
 use crate::core::audio::{BLOCK_FRAMES, MAX_CHANNELS, PcmBlock};
+use crate::core::spotify::helper::{SongReader, StreamError};
 use crate::core::stream::http_source::{HttpAudioError, HttpOpenOptions, RangeMediaSource};
 use crate::core::types::{Playable, SourceCapabilities, TrackId, TrackSource};
 use audioadapter_buffers::direct::SequentialSliceOfVecs;
@@ -24,7 +25,19 @@ mod flac_tests;
 pub enum DecodeError {
     Http(HttpAudioError),
     Format(String),
+    /// The whole service: the next song would fail in the same way.
+    Refused(String),
     Other(String),
+}
+
+impl From<StreamError> for DecodeError {
+    fn from(error: StreamError) -> Self {
+        match error {
+            StreamError::Interrupted => Self::Http(HttpAudioError::Cancelled),
+            StreamError::Stopped(message) => Self::Refused(message),
+            StreamError::Unavailable => Self::Format(error.to_string()),
+        }
+    }
 }
 
 impl DecodeError {
@@ -33,6 +46,11 @@ impl DecodeError {
             && let Some(error) = HttpAudioError::from_io(io)
         {
             return Self::Http(error);
+        }
+        if let SymError::IoError(io) = &error
+            && let Some(error) = StreamError::from_io(io)
+        {
+            return error.into();
         }
         Self::Format(describe(error))
     }
@@ -48,7 +66,9 @@ impl std::fmt::Display for DecodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Http(error) => error.fmt(f),
-            Self::Format(message) | Self::Other(message) => f.write_str(message),
+            Self::Format(message) | Self::Refused(message) | Self::Other(message) => {
+                f.write_str(message)
+            }
         }
     }
 }
@@ -131,6 +151,10 @@ impl TrackDecoder {
     ) -> Result<Self, DecodeError> {
         let mut hint = Hint::new();
         let (media_src, seekable, codec_fallback): (Box<dyn MediaSource>, bool, String) = match &playable.source {
+            TrackSource::Spotify { uri, stream, .. } => {
+                let reader = SongReader::open(uri, stream)?;
+                return Self::with_format(playable, Box::new(reader), true, out_rate, out_channels);
+            }
             TrackSource::Local(p) => {
                 let file = File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
                 let ext = p
@@ -168,7 +192,16 @@ impl TrackDecoder {
                     format!("Unsupported format: {e}")
                 }
             }))?;
+        Self::with_format(playable, format, seekable, out_rate, out_channels)
+    }
 
+    fn with_format(
+        playable: &Playable,
+        format: Box<dyn FormatReader>,
+        seekable: bool,
+        out_rate: u32,
+        out_channels: u16,
+    ) -> Result<Self, DecodeError> {
         let track = format
             .default_track(TrackType::Audio)
             .or_else(|| {

@@ -467,12 +467,19 @@ fn load_cover_for_source(
         TrackSource::HttpVod {
             cover_url: Some(url),
             ..
+        }
+        | TrackSource::Spotify {
+            cover_url: Some(url),
+            ..
         } => {
             if let Some(img) = load_http_picture(url) {
                 return (CoverTexture::from_image(track_id, &img), Some(url.clone()));
             }
         }
         TrackSource::HttpVod {
+            cover_url: None, ..
+        }
+        | TrackSource::Spotify {
             cover_url: None, ..
         } => {}
     }

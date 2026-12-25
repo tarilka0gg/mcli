@@ -15,6 +15,13 @@ pub enum TrackSource {
         headers: Vec<(String, String)>,
         cover_url: Option<String>,
     },
+    Spotify {
+        uri: String,
+        cover_url: Option<String>,
+        /// The helper whose sound it is; none if Soloist plays it.
+        #[serde(skip)]
+        stream: crate::core::spotify::helper::Stream,
+    },
 }
 
 impl std::fmt::Debug for TrackSource {
@@ -28,6 +35,7 @@ impl std::fmt::Debug for TrackSource {
                 .debug_struct("HttpVod")
                 .field("ext", &redact(ext))
                 .finish_non_exhaustive(),
+            Self::Spotify { .. } => formatter.debug_struct("Spotify").finish_non_exhaustive(),
         }
     }
 }
@@ -322,10 +330,35 @@ pub enum SourceTab {
     #[default]
     Local,
     SoundCloud,
+    /// Only shown while signed in.
+    Spotify,
 }
 
-impl SourceTab {
-    pub const COUNT: usize = 2;
+/// What plays Spotify songs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SpotifyPlayer {
+    /// librespot, in a helper program: equalizer, visualizer and seeking are
+    /// mcli's own. Spotify refuses it for some accounts.
+    #[default]
+    BuiltIn,
+    /// Spotify's own.
+    Soloist,
+}
+
+impl SpotifyPlayer {
+    pub fn next(self) -> Self {
+        match self {
+            Self::BuiltIn => Self::Soloist,
+            Self::Soloist => Self::BuiltIn,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BuiltIn => "Built in (librespot)",
+            Self::Soloist => "Soloist (Spotify's own)",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

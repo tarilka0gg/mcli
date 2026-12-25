@@ -86,6 +86,45 @@ jobs:
           path: release-assets/music-windows-x86.exe
           if-no-files-found: error
 
+  build-spotify-helper:
+    name: Spotify helper (${{ matrix.name }})
+    strategy:
+      matrix:
+        include:
+          # not newer than the glibc the release archive asks for
+          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: windows-x86_64.exe, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: spotify-helper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spotify-helper
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Prepare artifact
+        run: |
+          mkdir -p ../release-assets
+          built=target/${{ matrix.target }}/release/mcli-spotify
+          [ -f "$built" ] || built="$built.exe"
+          cp "$built" "../release-assets/mcli-spotify-${{ matrix.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcli-spotify-${{ matrix.name }}
+          path: release-assets/mcli-spotify-*
+          if-no-files-found: error
+
   build-arch:
     name: Arch Linux (x86_64)
     if: startsWith(github.ref, 'refs/tags/v')
@@ -188,7 +227,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux-x64, build-windows-x64, build-windows-x86, build-arch, build-macos, build-android]
+    needs: [build-linux-x64, build-windows-x64, build-windows-x86, build-spotify-helper, build-arch, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -197,7 +236,7 @@ jobs:
           merge-multiple: true
       - name: Generate release checksums
         working-directory: artifacts
-        run: sha256sum music.exe music-windows-x86.exe music-linux-x86_64 music-macos-arm64 music-macos-x86_64 music-cli-android.apk music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
+        run: sha256sum music.exe music-windows-x86.exe music-linux-x86_64 music-macos-arm64 music-macos-x86_64 music-cli-android.apk mcli-spotify-* music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -209,5 +248,6 @@ jobs:
             artifacts/music-macos-arm64
             artifacts/music-macos-x86_64
             artifacts/music-cli-android.apk
+            artifacts/mcli-spotify-*
             artifacts/music-cli-*-x86_64.pkg.tar.zst
             artifacts/SHA256SUMS

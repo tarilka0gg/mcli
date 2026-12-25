@@ -56,7 +56,7 @@ impl App {
         if self.config.shuffle {
             self.arrange_queue();
         }
-        self.audio.set_queue_revision(self.queue.revision);
+        self.set_player_revision(self.queue.revision);
         self.open_current();
     }
 
@@ -65,6 +65,7 @@ impl App {
         let mut queue = std::mem::take(&mut self.queue);
         queue.reshuffle(self.config.shuffle, |entry| match &entry.source {
             QueueSource::SoundCloud(item) => sc_key(&item.number()),
+            QueueSource::Spotify(song) => song.uri(),
             _ => self
                 .queued_local(entry)
                 .map_or_else(|| entry.track_id.to_string(), song_key),
@@ -73,7 +74,7 @@ impl App {
     }
 
     fn send_prime(&self, playable: Option<Playable>, transition: Option<QueueTransition>) {
-        let _ = self.audio.cmd_tx.send(AudioCommand::PrimeNext {
+        self.send_audio(AudioCommand::PrimeNext {
             playable,
             transition,
         });
@@ -88,7 +89,8 @@ impl App {
         let request_id = self.alloc_req();
         self.transport.active_open = Some((request_id, entry.id));
         self.transport.pause_requested = (!intent.autoplay).then_some(true);
-        let _ = self.audio.cmd_tx.send(AudioCommand::Open {
+        self.use_player_for(&playable.source);
+        self.send_audio(AudioCommand::Open {
             playable,
             autoplay: intent.autoplay,
             resume_ms: intent.resume_ms,
@@ -99,6 +101,7 @@ impl App {
 
     fn open_current(&mut self) {
         self.transport = Transport::default();
+        self.spotify.interrupt();
         let Some(entry) = self.queue.current().cloned() else {
             return;
         };
@@ -118,6 +121,7 @@ impl App {
             QueueSource::SoundCloud(item) => {
                 self.resolve_sc_current(entry.id, item, intent);
             }
+            QueueSource::Spotify(song) => self.open_spotify_song(&entry, song, intent),
         }
     }
 
@@ -196,7 +200,7 @@ impl App {
         let message = error.to_string();
         if let Some(skipped) = self.transport.skipped
             && skipped < MAX_SKIPS
-            && !matches!(error, DecodeError::Http(_))
+            && !matches!(error, DecodeError::Http(_) | DecodeError::Refused(_))
             && self
                 .queue
                 .current()
@@ -205,7 +209,7 @@ impl App {
         {
             self.advance_to(pos);
             self.transport.skipped = Some(skipped + 1);
-            self.set_status(format!("Skipped a file that does not play: {message}"));
+            self.set_status(format!("Skipped a song that does not play: {message}"));
             return;
         }
         self.set_status(message);
@@ -213,26 +217,27 @@ impl App {
 
     pub(super) fn prime_next_track(&mut self) {
         let next = self.queue.next(self.config.repeat, true);
-        let entry = next.and_then(|pos| self.queue.entry(pos)).cloned();
-        match entry {
-            Some(
-                entry @ QueueEntry {
-                    source: QueueSource::Local | QueueSource::ImportedLocal(_),
-                    ..
-                },
-            ) => {
+        let entry = next.and_then(|pos| self.queue.entry(pos));
+        let playable = entry.and_then(|entry| match &entry.source {
+            QueueSource::Local | QueueSource::ImportedLocal(_) => {
+                self.queued_local(entry).map(Playable::from)
+            }
+            QueueSource::Spotify(song) => self.spotify_ahead(song),
+            QueueSource::SoundCloud(_) => None,
+        });
+        match playable {
+            playable @ Some(_) => {
                 if self.transport.primed.is_some_and(|primed| {
                     next.and_then(|pos| self.queue.transition(pos, primed.token)) == Some(primed)
                 }) {
                     return;
                 }
-                let playable = self.queued_local(&entry).map(Playable::from);
                 let token = self.alloc_req();
                 let transition = next.and_then(|pos| self.queue.transition(pos, token));
                 self.transport.primed = transition;
                 self.send_prime(playable, transition);
             }
-            _ => {
+            None => {
                 self.transport.primed = None;
                 self.send_prime(None, None);
             }
@@ -259,6 +264,9 @@ impl App {
         else {
             return false;
         };
+        if let QueueSource::Spotify(song) = &entry.source {
+            self.stream_now_playing = Some(song.to_meta(Default::default()));
+        }
         if let Some((request_id, _)) = self.transport.active_open {
             self.transport.active_open = Some((request_id, entry.id));
         }
@@ -272,9 +280,9 @@ impl App {
     // Revoking permission and checking the acknowledgement settle the boundary with the callback
     // before navigation or shuffle changes the queue underneath an already consumed block.
     pub(super) fn revoke_prime(&mut self) {
-        self.audio.set_queue_revision(self.queue.revision + 1);
+        self.set_player_revision(self.queue.revision + 1);
         if let Some(transition) = self.transport.primed
-            && self.audio.transition_consumed(transition.token)
+            && self.player_moved_on(transition.token)
             && let Some(entry) = self
                 .queue
                 .next(self.config.repeat, true)
@@ -290,7 +298,7 @@ impl App {
             return;
         }
         self.queue.revision += 1;
-        self.audio.set_queue_revision(self.queue.revision);
+        self.set_player_revision(self.queue.revision);
         self.open_current();
     }
 
@@ -395,7 +403,7 @@ impl App {
         self.queue.revision += 1;
         let request_id = self.alloc_req();
         self.transport.pending_seek = Some(request_id);
-        let _ = self.audio.cmd_tx.send(AudioCommand::Seek {
+        self.send_audio(AudioCommand::Seek {
             target_ms,
             request_id,
         });
@@ -432,13 +440,7 @@ impl App {
         .map(|confirmed| self.transport.pause_requested.unwrap_or(confirmed));
         if let Some(currently_paused) = currently_paused {
             let desired = paused.unwrap_or(!currently_paused);
-            if desired != currently_paused
-                && self
-                    .audio
-                    .cmd_tx
-                    .send(AudioCommand::SetPaused(desired))
-                    .is_ok()
-            {
+            if desired != currently_paused && self.send_audio(AudioCommand::SetPaused(desired)) {
                 self.transport.pause_requested = Some(desired);
             }
         } else if self.snapshot.state == TransportState::Stopped
@@ -454,7 +456,8 @@ impl App {
         self.transport = Transport::default();
         self.pending_stream_meta = None;
         self.snapshot.state = TransportState::Stopped;
-        let _ = self.audio.cmd_tx.send(AudioCommand::Stop);
+        self.spotify.interrupt();
+        self.send_audio(AudioCommand::Stop);
     }
 
     pub(super) fn refresh_prime_after_output_change(&mut self) {

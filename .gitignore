@@ -1,4 +1,5 @@
 /target/
+/spotify-helper/target/
 /dist/
 *.tmp
 cookies.txt

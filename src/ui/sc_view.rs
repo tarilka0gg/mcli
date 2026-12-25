@@ -10,6 +10,35 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
+/// "F1 Search  F2 Likes  F3 Playlists", for SoundCloud and Spotify.
+pub(super) fn draw_sections(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    current: ScSection,
+    accent: Color,
+) {
+    let mut x = area.x;
+    for section in ScSection::ALL {
+        let label = format!("F{} {}", section.index() + 1, section.label());
+        let width = cells(&label);
+        if x.saturating_add(width) > area.right() {
+            break;
+        }
+        let rect = Rect::new(x, area.y, width, 1);
+        let style = if current == section {
+            Style::default()
+                .fg(accent)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::default().fg(Color::Rgb(150, 161, 181))
+        };
+        frame.render_widget(Paragraph::new(label).style(style), rect);
+        app.hitboxes.add(rect, HitAction::ListSection(section));
+        x = x.saturating_add(width).saturating_add(2);
+    }
+}
+
 pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
@@ -17,26 +46,7 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
     let tabs_area = Rect::new(area.x, area.y, area.width, 1);
     area.y = area.y.saturating_add(1);
     area.height = area.height.saturating_sub(1);
-
-    let mut x = tabs_area.x;
-    for section in ScSection::ALL {
-        let label = format!("F{} {}", section.index() + 1, section.label());
-        let width = cells(&label);
-        if x.saturating_add(width) > tabs_area.x.saturating_add(tabs_area.width) {
-            break;
-        }
-        let rect = Rect::new(x, tabs_area.y, width, 1);
-        let style = if app.sc.section == section {
-            Style::default()
-                .fg(Color::Rgb(255, 130, 50))
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(Color::Rgb(150, 161, 181))
-        };
-        frame.render_widget(Paragraph::new(label).style(style), rect);
-        app.hitboxes.add(rect, HitAction::ScSection(section));
-        x = x.saturating_add(width).saturating_add(2);
-    }
+    draw_sections(frame, app, tabs_area, app.sc.section, Color::Rgb(255, 130, 50));
 
     if area.height > 0 {
         let info_area = Rect::new(area.x, area.y, area.width, 1);

@@ -12,6 +12,8 @@ pub mod marks;
 pub mod media_controls;
 pub mod queue;
 pub mod sc;
+pub mod secret_file;
+pub mod spotify;
 pub mod stream;
 pub mod types;
 

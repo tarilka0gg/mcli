@@ -51,6 +51,9 @@ regex = "=1.12.3"
 unicode-segmentation = "=1.13.3"
 unicode-width = "=0.2.2"
 csv = "=1.4.0"
+# Spotify: the login's hash (ureq brings the same version), and Soloist's local API
+ring = "=0.17.14"
+tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 cpal = { version = "=0.18.2", default-features = false }

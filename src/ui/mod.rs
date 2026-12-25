@@ -14,6 +14,7 @@ mod playlists;
 mod sc_view;
 pub mod settings;
 mod shm_image;
+mod spotify_view;
 pub mod terminal_graphics;
 pub mod text_input;
 pub mod zen_view;
@@ -98,6 +99,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     if app.sc.auth_dialog.is_some() {
         sc_view::draw_sc_auth_dialog(frame, app, area);
+    } else if app.spotify.dialog.is_some() {
+        spotify_view::draw_dialog(frame, app, area);
     } else if app.show_folder_picker {
         draw_folder_picker(frame, app, area);
     } else if let Some(dialog) = &app.lyrics_attachment {
@@ -105,7 +108,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else if app.show_settings {
         settings::draw_settings_overlay(frame, app, area);
     } else if app.show_help {
-        draw_help_overlay(frame, area);
+        draw_help_overlay(frame, area, app.spotify.account.is_some());
     } else if app.playlists.screen.is_some() {
         playlists::draw(frame, app, area);
     }
@@ -119,8 +122,10 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let tabs = [
         (SourceTab::Local, "1 local", 0),
         (SourceTab::SoundCloud, "2 soundcloud", 14),
+        (SourceTab::Spotify, "3 spotify", 28),
     ];
-    for (tab, label, offset) in tabs {
+    let shown = if app.spotify.account.is_some() { 3 } else { 2 };
+    for (tab, label, offset) in tabs.into_iter().take(shown) {
         let rect = Rect::new(
             area.x.saturating_add(offset),
             area.y,
@@ -144,6 +149,8 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Local => app.visible_ids.len().to_string(),
         SourceTab::SoundCloud if app.sc.is_busy() => "Loading…".into(),
         SourceTab::SoundCloud => app.sc.visible_len().to_string(),
+        SourceTab::Spotify if app.spotify.is_busy() => "Loading…".into(),
+        SourceTab::Spotify => app.spotify.visible_len().to_string(),
     };
     let width = icons::cells(&count);
     if area.width >= 40_u16.saturating_add(width) {
@@ -230,7 +237,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(text), area);
 }
 
-fn draw_help_overlay(frame: &mut Frame, area: Rect) {
+fn draw_help_overlay(frame: &mut Frame, area: Rect, spotify: bool) {
     let popup = centered_rect(64, 68, area);
     frame.render_widget(Clear, popup);
     let rule = "─".repeat(popup.width as usize);
@@ -244,7 +251,11 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled("  mcli — controls", key)),
         Line::from(Span::styled(&rule, dim)),
         Line::from(""),
-        Line::from("  1–2               local / SoundCloud"),
+        Line::from(if spotify {
+            "  1–3               local / SoundCloud / Spotify"
+        } else {
+            "  1–2               local / SoundCloud"
+        }),
         Line::from("  enter / 2×click   play the selected track"),
         Line::from("  space             pause / resume"),
         Line::from("  ← / →             seek −10s / +10s (or click the bar)"),
@@ -266,7 +277,11 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect) {
         Line::from("  u                 move the song to the top, here and on SoundCloud"),
         Line::from("  del / ctrl+del    delete the song here / from SoundCloud too"),
         Line::from("  d                 on SoundCloud: download likes and playlists"),
-        Line::from("  shift+l           SoundCloud login / account"),
+        Line::from(if spotify {
+            "  shift+l           SoundCloud or Spotify login / account"
+        } else {
+            "  shift+l           SoundCloud login / account"
+        }),
         #[cfg(windows)]
         Line::from("  o                 settings (DAC select / WASAPI Shared & Exclusive)"),
         #[cfg(target_os = "linux")]

@@ -1,6 +1,6 @@
 # mcli
 
-A terminal music player for your own music folder and SoundCloud, written in Rust.
+A terminal music player for your own music folder, SoundCloud and (experimental) Spotify, written in Rust.
 
 mcli plays your local library, streams SoundCloud, and keeps a copy of everything you listen to on disk. It is built to stay light while it plays: a spinning ASCII cover at full frame rate costs a few percent of one core, and an idle player sleeps.
 
@@ -38,6 +38,7 @@ The command is `music`.
 
 - **Local library.** Opens `~/Music` by default (or any folder you give it), indexes it at once and remembers where you were. Rows show the title first and the artist on the right.
 - **SoundCloud.** Search, stream, your likes and your playlists. Log in once by pasting your `oauth_token` cookie.
+- **Spotify (experimental).** Search, your liked songs and your playlists, for accounts with Premium. Its tab appears only after you sign in. See [Spotify](#spotify-experimental).
 - **Keeps what you play.** Every SoundCloud track you play is saved into your music folder, tagged and with its cover embedded.
 - **Mirrors your SoundCloud.** `D` downloads your likes into `SoundCloud/Likes/` and each playlist into `SoundCloud/Playlists/<name>/`, in SoundCloud's order, each list as one album with its cover and an `.m3u8`. Re-running only fetches what is new, four downloads at a time.
 - **Covers.** Three styles, still or spinning, with a visualizer (`E`: bars in the style of cava, or bars around the cover). ASCII over a layer of half-size ASCII, the half-size layer alone, or the real image (Kitty / Sixel / iTerm2). The layered styles need Kitty graphics and fall back to plain ASCII elsewhere; on the same machine the layer goes through shared memory, so it costs little.
@@ -47,7 +48,7 @@ The command is `music`.
 
 ## Install from a release
 
-For Linux x86_64 there is an archive with `music` and the `ffmpeg` it uses, on the [releases page](https://github.com/tarilka0gg/mcli/releases/latest):
+For Linux x86_64 there is an archive with `music`, the `ffmpeg` it uses and its Spotify helper, on the [releases page](https://github.com/tarilka0gg/mcli/releases/latest):
 
 ```sh
 tar xf music-1.2.1-linux-x86_64.tar.xz
@@ -67,6 +68,13 @@ git clone https://github.com/tarilka0gg/mcli
 cd mcli
 cargo build --release
 install -Dm755 target/release/term-player ~/.local/bin/music
+```
+
+For Spotify also build the helper program and put it beside `music` or anywhere on your `PATH`:
+
+```sh
+cargo build --release --manifest-path spotify-helper/Cargo.toml
+install -Dm755 spotify-helper/target/release/mcli-spotify ~/.local/bin/mcli-spotify
 ```
 
 Packages for the build:
@@ -102,7 +110,7 @@ music ~/Music    # a specific folder
 | `←` `→` | Seek 10 s |
 | `N` `P` | Next / previous |
 | `C` | Show the playing track in the list (leaves folders and search) |
-| `1` `2` | Local / SoundCloud |
+| `1` `2` `3` | Local / SoundCloud / Spotify (once signed in) |
 | `F1` `F4` | All tracks / folders as playlists (`F5` plays a whole folder) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
 | `X` `R` | Shuffle (the whole list, each song once) / repeat (off, all, one) |
@@ -116,7 +124,7 @@ music ~/Music    # a specific folder
 | `Ctrl+Delete` | The same, and take it out of your SoundCloud likes and playlist |
 | `D` | On the SoundCloud tab: download likes and playlists |
 | `T` | Attach lyrics to a local track |
-| `O` | Settings (folder, output, equalizer, SoundCloud, Discord) |
+| `O` | Settings (folder, output, equalizer, SoundCloud, Spotify, Discord) |
 | `?` `Q` | Help / quit |
 
 Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
@@ -137,6 +145,24 @@ Only `oauth_token` also works (any of `OAuth …`, `Bearer …`, an `Authorizati
 The login is stored in `~/.config/term-player/sc-session`, readable only by you. Treat it like a password.
 
 Auto-save can be switched off in Settings › SoundCloud or with `"auto_save_played": false` in `config.json`.
+
+## Spotify (experimental)
+
+Written from Spotify's documentation and tested against stand-ins only, not yet with a real Premium account. Reports are welcome.
+
+You need Spotify Premium and a free app of your own at Spotify, because Spotify does not let one app be shared by everybody:
+
+1. At [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) choose *Create app*. Any name; tick *Web API*; as redirect URI add exactly `http://127.0.0.1:8898/callback`.
+2. In mcli open settings (`O`) › Spotify › *Sign in* and paste the app's *Client ID*. Your browser asks for permission, and tab `3` appears.
+
+Two players can play the songs; the choice is in settings:
+
+- **Built in** uses [librespot](https://github.com/librespot-org/librespot) in a helper program, `mcli-spotify`. The sound goes through mcli, so equalizer, visualizer and output device work as with any song. Spotify refuses such players for a growing number of accounts; mcli then says so.
+- **Soloist** is Spotify's own player without a window. It needs a free key from [Spotify's Soloist page](https://developer.spotify.com/dashboard/soloist); mcli downloads the player from Spotify. The first time, pick the device `mcli` in the Spotify app on a phone or computer in the same network. It plays by itself, so mcli's equalizer, visualizer and output choice do not apply.
+
+Spotify songs are only played: mcli does not save them, does not look up lyrics for them, and draws their covers in the style you have chosen. Signing out (`Shift+L`, then `Shift+X`) deletes the login, Soloist and its key from the computer.
+
+mcli is not made or endorsed by Spotify.
 
 ## Tuning
 

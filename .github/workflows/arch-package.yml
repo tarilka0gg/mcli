@@ -48,6 +48,8 @@ jobs:
         run: |
           pacman -U --noconfirm /tmp/music-cli-arch/*.pkg.tar.zst
           test -x /usr/bin/music
+          # ends quietly when its input ends
+          mcli-spotify < /dev/null
           test -f /usr/share/licenses/music-cli/LICENSE
           ldd /usr/bin/music > /tmp/music-cli-linked-libraries
           cat /tmp/music-cli-linked-libraries

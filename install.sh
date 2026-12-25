@@ -75,12 +75,15 @@ purge_data() {
         *) data_dir="$HOME/.config/term-player" ;;
     esac
     [ ! -L "$data_dir" ] || die "Data directory is a link: $data_dir"
-    for managed_dir in lyrics_cache bin sc-cache; do
+    for managed_dir in lyrics_cache bin sc-cache soloist; do
         [ ! -L "$data_dir/$managed_dir" ] ||
             die "Managed directory is a link: $data_dir/$managed_dir"
     done
+    # Soloist, its key and its Spotify login
+    rm -rf -- "$data_dir/soloist"
     rm -f -- "$data_dir/config.json" "$data_dir/config.lock" "$data_dir/library_cache.json" \
         "$data_dir/ytm-session" "$data_dir/ym-session" "$data_dir/sc-session" \
+        "$data_dir/spotify-session" "$data_dir/spotify-session.lock" "$data_dir/spotify.log" \
         "$data_dir/playlists.json" "$data_dir/imported-playlists.json" \
         "$data_dir/playlists.lock" "$data_dir/imported-playlists.lock" "$data_dir/bin/yt-dlp"
     for lyric in "$data_dir"/lyrics_cache/*.json; do

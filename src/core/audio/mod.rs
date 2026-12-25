@@ -937,7 +937,10 @@ fn run_control_loop(
                     });
                 }
                 Err(e) => {
-                    let source_failed = matches!(&e, decode::DecodeError::Http(_));
+                    let source_failed = matches!(
+                        &e,
+                        decode::DecodeError::Http(_) | decode::DecodeError::Refused(_)
+                    );
                     report_source_error(
                         &evt_tx,
                         e,
@@ -1422,6 +1425,65 @@ mod tests {
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_spotify_song_plays_through_the_engine_and_never_holds_it_up() {
+        use crate::core::spotify::helper::Stream;
+        use crate::core::spotify::tests::{fake_helper, song};
+        let (cmd_tx, cmd_rx) = bounded(8);
+        let (evt_tx, evt_rx) = bounded(16);
+        let shared = Arc::new(OutputSharedState::new(0.0));
+        let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
+        let initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
+        let worker = std::thread::spawn({
+            let (shared, meta) = (shared.clone(), meta.clone());
+            move || {
+                let (pcm, output) = (initial.pcm, initial.output);
+                run_control_loop(cmd_rx, evt_tx, pcm, output, shared, meta, simulated_output);
+            }
+        });
+        let (link, _told) = fake_helper();
+        let open = |name: &str, request_id| {
+            link.interrupt();
+            let playable = Playable::from(&song(name).to_meta(Stream::new(link.clone())));
+            cmd_tx
+                .send(AudioCommand::Open {
+                    playable,
+                    autoplay: true,
+                    resume_ms: None,
+                    request_id,
+                    stream_open: None,
+                })
+                .unwrap();
+        };
+        let event = || evt_rx.recv_timeout(Duration::from_secs(5)).expect("an event");
+        open("one", 1);
+        assert!(matches!(event(), AudioEvent::Opened { request_id: 1 }));
+        wait_for_state(&meta, TransportState::Playing);
+        assert_eq!(meta.lock().unwrap().duration_ms, Some(3000));
+        cmd_tx.send(AudioCommand::Seek { target_ms: 1500, request_id: 2 }).unwrap();
+        assert!(matches!(event(), AudioEvent::SeekCompleted { request_id: 2, actual_ms: 1500 }));
+
+        // a song that never starts gives way to the next one at once
+        open("silent", 3);
+        std::thread::sleep(Duration::from_millis(100));
+        let since = Instant::now();
+        open("two", 4);
+        assert!(matches!(event(), AudioEvent::Opened { request_id: 4 }));
+        assert!(since.elapsed() < Duration::from_secs(1), "{:?}", since.elapsed());
+
+        open("refused", 5);
+        assert!(matches!(
+            event(),
+            AudioEvent::SourceFailed { error: decode::DecodeError::Refused(_), request_id: 5, .. }
+        ));
+        // quitting does not wait for a song either
+        open("silent", 6);
+        std::thread::sleep(Duration::from_millis(100));
+        link.interrupt();
+        cmd_tx.send(AudioCommand::Shutdown).unwrap();
+        worker.join().unwrap();
     }
 
     #[test]

@@ -20,6 +20,9 @@ pub enum SettingsAction {
     #[cfg(windows)]
     OutputMode,
     AutoSave,
+    SpotifyAccount,
+    SpotifyPlayer,
+    SoloistSetup,
     PlayerView,
     Visualizer,
     CoverMode,
@@ -270,6 +273,31 @@ fn rows(app: &App) -> Vec<Row> {
         ),
     ));
 
+    rows.push(Row::section("Spotify"));
+    if let Some(name) = &app.spotify.account {
+        rows.push(Row::action(
+            SettingsAction::SpotifyAccount,
+            format!("Account · {name}"),
+        ));
+        rows.push(Row::action(
+            SettingsAction::SpotifyPlayer,
+            format!("Player · {}", app.config.spotify_player.label()),
+        ));
+        rows.push(Row::action(
+            SettingsAction::SoloistSetup,
+            if app.spotify.soloist_ready() {
+                "Soloist · installed (Enter: new key)"
+            } else {
+                "Soloist · set up"
+            },
+        ));
+    } else {
+        rows.push(Row::action(
+            SettingsAction::SpotifyAccount,
+            "Sign in (Premium) · experimental",
+        ));
+    }
+
     let eq = app.config.equalizer;
     rows.push(Row::section("Equalizer"));
     rows.push(Row::action(
@@ -428,6 +456,9 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         #[cfg(windows)]
         SettingsAction::OutputMode => app.toggle_output_mode(),
         SettingsAction::AutoSave => app.toggle_auto_save(),
+        SettingsAction::SpotifyAccount => app.open_spotify_dialog(),
+        SettingsAction::SpotifyPlayer => app.cycle_spotify_player(),
+        SettingsAction::SoloistSetup => app.open_soloist_dialog(),
         SettingsAction::PlayerView => app.cycle_player_view(),
         SettingsAction::Visualizer => app.cycle_visualizer_mode(),
         SettingsAction::CoverMode => app.cycle_cover_mode(),

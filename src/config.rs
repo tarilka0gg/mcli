@@ -6,7 +6,7 @@ use crate::core::library::{
 };
 use crate::core::types::{
     CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RepeatMode, SortDir, SortField,
-    SourceTab, VisualizerMode, ZenLayout,
+    SourceTab, SpotifyPlayer, VisualizerMode, ZenLayout,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,12 @@ pub struct AppConfig {
     pub visualizer_mode: VisualizerMode,
     pub zen_layout: ZenLayout,
     pub active_tab: SourceTab,
-    pub tab_views: [PlayerView; SourceTab::COUNT],
+    /// Local and SoundCloud. Not longer: three entries mean an old release's file.
+    pub tab_views: [PlayerView; 2],
+    pub spotify_view: PlayerView,
+    pub spotify_player: SpotifyPlayer,
+    /// The user's own app at developer.spotify.com.
+    pub spotify_client_id: String,
     pub local_view: LocalView,
     pub zen_hands: bool,
     pub transition_particles: bool,
@@ -107,6 +112,9 @@ impl<'de> Deserialize<'de> for AppConfig {
             visualizer_mode,
             zen_layout,
             active_tab,
+            spotify_view,
+            spotify_player,
+            spotify_client_id,
             local_view,
             zen_hands,
             transition_particles,
@@ -165,7 +173,10 @@ impl Default for AppConfig {
             visualizer_mode: VisualizerMode::Bars,
             zen_layout: ZenLayout::CoverLyrics,
             active_tab: SourceTab::Local,
-            tab_views: [PlayerView::Split; SourceTab::COUNT],
+            tab_views: [PlayerView::Split; 2],
+            spotify_view: PlayerView::Split,
+            spotify_player: SpotifyPlayer::BuiltIn,
+            spotify_client_id: String::new(),
             local_view: LocalView::Tracks,
             zen_hands: false,
             transition_particles: true,
@@ -182,6 +193,17 @@ impl Default for AppConfig {
             hotkey_previous: "Ctrl+Alt+Left".into(),
             tray_enabled: true,
             extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// How the open tab is shown.
+    pub fn view(&mut self) -> &mut PlayerView {
+        match self.active_tab {
+            SourceTab::Local => &mut self.tab_views[0],
+            SourceTab::SoundCloud => &mut self.tab_views[1],
+            SourceTab::Spotify => &mut self.spotify_view,
         }
     }
 }
@@ -330,6 +352,9 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         visualizer_mode,
         zen_layout,
         active_tab,
+        spotify_view,
+        spotify_player,
+        spotify_client_id,
         local_view,
         zen_hands,
         transition_particles,
