@@ -160,7 +160,7 @@ Two players can play the songs; the choice is in settings:
 - **Built in** uses [librespot](https://github.com/librespot-org/librespot) in a helper program, `mcli-spotify`. The sound goes through mcli, so equalizer, visualizer and output device work as with any song. Spotify refuses such players for a growing number of accounts; mcli then says so.
 - **Soloist** is Spotify's own player without a window. It needs a free key from [Spotify's Soloist page](https://developer.spotify.com/dashboard/soloist); mcli downloads the player from Spotify. The first time, pick the device `mcli` in the Spotify app on a phone or computer in the same network. It plays by itself, so mcli's equalizer, visualizer and output choice do not apply.
 
-Spotify songs are only played: mcli does not save them, does not look up lyrics for them, and draws their covers in the style you have chosen. Signing out (`Shift+L`, then `Shift+X`) deletes the login, Soloist and its key from the computer.
+Spotify songs are only played: mcli does not save them, looks up their lyrics on lrclib.net and Kugou like for any other song, and draws their covers in the style you have chosen. Signing out (`Shift+L`, then `Shift+X`) deletes the login, Soloist and its key from the computer.
 
 mcli is not made or endorsed by Spotify.
 

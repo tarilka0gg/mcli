@@ -696,6 +696,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::config::AppConfig;
+    use crate::core::lyrics::{LyricsRequest, LyricsState};
     use crate::core::spotify::helper::protocol::Command;
     use crate::core::spotify::tests::{FakeSoloist, SECOND, fake_helper, song};
     use crate::core::types::TransportState;
@@ -711,6 +712,8 @@ mod tests {
         events: Sender<AudioEvent>,
         requests: Receiver<SpRequest>,
         answers: Sender<SpResponse>,
+        /// Asked for here, never online.
+        lyrics: Receiver<LyricsRequest>,
     }
 
     impl Rig {
@@ -718,6 +721,8 @@ mod tests {
             let (mut app, audio, events) = App::for_test(config);
             let (tell, requests) = crossbeam_channel::unbounded();
             let (answers, responses) = crossbeam_channel::unbounded();
+            let (ask, lyrics) = crossbeam_channel::unbounded();
+            app.lyrics_req_tx = ask;
             let nowhere = std::env::temp_dir().join("mc-spotify-no-such-folder");
             app.spotify = SpotifyState::over(Folder::new(&nowhere), tell, responses);
             Self {
@@ -726,6 +731,7 @@ mod tests {
                 events,
                 requests,
                 answers,
+                lyrics,
             }
         }
 
@@ -985,6 +991,14 @@ mod tests {
                     .current_track()
                     .is_some_and(|track| track.title == "Song one")
         });
+        rig.until("its lyrics are looked up", |app| {
+            matches!(app.lyrics, LyricsState::Loading)
+        });
+        let asked = rig.lyrics.try_recv().unwrap();
+        assert_eq!(
+            (asked.artist.as_str(), asked.title.as_str()),
+            ("Artist", "Song one")
+        );
         rig.press(KeyCode::Char(' '));
         fake.expect("pause");
         fake.state("one", "paused", 5_000);
