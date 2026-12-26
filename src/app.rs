@@ -334,6 +334,8 @@ impl App {
         let (_, analysis) = ringbuf::HeapRb::new(16384).split();
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis, 48_000));
         app.test_config = ConfigTestTarget::InMemory;
+        // no lookups online, and nothing in the user's own lyrics cache
+        app.lyrics_req_tx = crossbeam_channel::bounded(1).0;
         app.savers = crate::core::autosave::Savers {
             played: crossbeam_channel::bounded(1).0,
             sync: crossbeam_channel::bounded(1).0,
@@ -556,25 +558,22 @@ impl App {
         }
 
         if self.loaded_lyrics_track != self.snapshot.track_id {
-            self.loaded_lyrics_track = self.snapshot.track_id;
+            // stays empty until the song's name is known, a little after its id
+            self.loaded_lyrics_track = None;
             self.lyrics_scroll = 0;
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
             if let Some(meta) = self.current_track().cloned() {
-                // Spotify does not allow looking up its songs elsewhere
-                if matches!(meta.source, TrackSource::Spotify { .. }) {
-                    self.lyrics = LyricsState::Unavailable;
-                } else {
-                    self.lyrics = LyricsState::Loading;
-                    let _ = self.lyrics_req_tx.try_send(LyricsRequest {
-                        revision: self.lyrics_revision,
-                        track_id: meta.id,
-                        source: meta.source,
-                        artist: meta.artist,
-                        title: meta.title,
-                        album: meta.album,
-                        duration_ms: meta.duration_ms,
-                    });
-                }
+                self.loaded_lyrics_track = Some(meta.id);
+                self.lyrics = LyricsState::Loading;
+                let _ = self.lyrics_req_tx.try_send(LyricsRequest {
+                    revision: self.lyrics_revision,
+                    track_id: meta.id,
+                    source: meta.source,
+                    artist: meta.artist,
+                    title: meta.title,
+                    album: meta.album,
+                    duration_ms: meta.duration_ms,
+                });
             } else {
                 self.lyrics = LyricsState::Idle;
             }
@@ -585,7 +584,7 @@ impl App {
             if self.loaded_lyrics_track == Some(loaded.track_id)
                 && self.lyrics_revision == loaded.revision
             {
-                self.lyrics = loaded.state;
+                self.lyrics = loaded.state.with_breaks(self.track_length());
             }
         }
         crate::ui::lyrics_attachment::poll(self);
@@ -882,11 +881,16 @@ impl App {
         self.hitboxes.invalidate();
     }
 
+    fn track_length(&self) -> Option<u64> {
+        let tagged = self.current_track().and_then(|track| track.duration_ms);
+        self.snapshot.duration_ms.or(tagged)
+    }
+
     pub(crate) fn apply_attached_lyrics(&mut self, track_id: TrackId, state: LyricsState) {
         if self.snapshot.track_id == Some(track_id) {
             self.loaded_lyrics_track = Some(track_id);
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
-            self.lyrics = state;
+            self.lyrics = state.with_breaks(self.track_length());
             self.lyrics_scroll = 0;
         }
     }
