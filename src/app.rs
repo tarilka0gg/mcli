@@ -564,16 +564,21 @@ impl App {
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
             if let Some(meta) = self.current_track().cloned() {
                 self.loaded_lyrics_track = Some(meta.id);
-                self.lyrics = LyricsState::Loading;
-                let _ = self.lyrics_req_tx.try_send(LyricsRequest {
-                    revision: self.lyrics_revision,
-                    track_id: meta.id,
-                    source: meta.source,
-                    artist: meta.artist,
-                    title: meta.title,
-                    album: meta.album,
-                    duration_ms: meta.duration_ms,
-                });
+                // Spotify does not allow looking up its songs elsewhere
+                if matches!(meta.source, TrackSource::Spotify { .. }) {
+                    self.lyrics = LyricsState::Unavailable;
+                } else {
+                    self.lyrics = LyricsState::Loading;
+                    let _ = self.lyrics_req_tx.try_send(LyricsRequest {
+                        revision: self.lyrics_revision,
+                        track_id: meta.id,
+                        source: meta.source,
+                        artist: meta.artist,
+                        title: meta.title,
+                        album: meta.album,
+                        duration_ms: meta.duration_ms,
+                    });
+                }
             } else {
                 self.lyrics = LyricsState::Idle;
             }

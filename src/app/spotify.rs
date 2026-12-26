@@ -712,7 +712,7 @@ mod tests {
         events: Sender<AudioEvent>,
         requests: Receiver<SpRequest>,
         answers: Sender<SpResponse>,
-        /// Asked for here, never online.
+        /// What would be looked up online: nothing for Spotify's songs.
         lyrics: Receiver<LyricsRequest>,
     }
 
@@ -991,14 +991,10 @@ mod tests {
                     .current_track()
                     .is_some_and(|track| track.title == "Song one")
         });
-        rig.until("its lyrics are looked up", |app| {
-            matches!(app.lyrics, LyricsState::Loading)
+        rig.until("its lyrics are not looked up", |app| {
+            matches!(app.lyrics, LyricsState::Unavailable)
         });
-        let asked = rig.lyrics.try_recv().unwrap();
-        assert_eq!(
-            (asked.artist.as_str(), asked.title.as_str()),
-            ("Artist", "Song one")
-        );
+        assert!(rig.lyrics.try_recv().is_err());
         rig.press(KeyCode::Char(' '));
         fake.expect("pause");
         fake.state("one", "paused", 5_000);
