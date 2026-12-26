@@ -35,6 +35,17 @@ pub enum LyricsState {
 }
 
 impl LyricsState {
+    /// For showing: pauses in the singing get a line of their own.
+    pub fn with_breaks(self, duration_ms: Option<u64>) -> Self {
+        match self {
+            Self::Synced { lines, source } => Self::Synced {
+                lines: with_breaks(lines, duration_ms),
+                source,
+            },
+            other => other,
+        }
+    }
+
     /// Binary search for the active synced line at `pos_ms`.
     pub fn active_synced_index(&self, pos_ms: u64) -> Option<usize> {
         let Self::Synced { lines, .. } = self else {
@@ -75,7 +86,14 @@ struct CachedLyrics {
     /// Unix seconds of the lookup; misses are looked up again after a week.
     #[serde(default)]
     checked_at: u64,
+    /// How the version was chosen, see [`CHOICE`].
+    #[serde(default)]
+    choice: u8,
 }
+
+/// Lyrics from LRCLIB that were chosen in an older way are looked up again:
+/// 1 is the first choice by agreement on the timing.
+const CHOICE: u8 = 1;
 
 const MISS_RECHECK_SECS: u64 = 7 * 24 * 3600;
 
@@ -141,17 +159,24 @@ fn resolve_lyrics(agent: &ureq::Agent, req: &LyricsRequest) -> LyricsState {
     }
 
     // 3. Local LRCLIB disk cache
-    if let Some(state) = load_cached_lyrics(req.track_id) {
-        return state;
-    }
+    let (cached, outdated) = match load_cached_lyrics(req.track_id) {
+        Some((state, false)) => return state,
+        Some((state, true)) => (Some(state), true),
+        None => (None, false),
+    };
 
     // 4. Online: LRCLIB, then cleaned-up titles on LRCLIB and Kugou
-    if let Some(state) = fetch_online(agent, req) {
-        save_cached_lyrics(req.track_id, &state);
-        return state;
+    match fetch_online(agent, req) {
+        // what was found once is not given up for nothing
+        Some(LyricsState::Unavailable) if outdated => {}
+        Some(state) => {
+            save_cached_lyrics(req.track_id, &state);
+            return state;
+        }
+        None => {}
     }
 
-    LyricsState::Unavailable
+    cached.unwrap_or(LyricsState::Unavailable)
 }
 
 const MAX_ATTACHMENT_BYTES: u64 = 512 * 1024;
@@ -358,10 +383,13 @@ fn cache_file_for(track_id: TrackId) -> PathBuf {
     crate::config::lyrics_cache_dir().join(format!("{track_id:016x}.json"))
 }
 
-fn load_cached_lyrics(track_id: TrackId) -> Option<LyricsState> {
+/// The saved lyrics, and whether they should be looked up again if possible.
+fn load_cached_lyrics(track_id: TrackId) -> Option<(LyricsState, bool)> {
     let raw = fs::read_to_string(cache_file_for(track_id)).ok()?;
     let cached: CachedLyrics = serde_json::from_str(&raw).ok()?;
-    match cached.kind.as_str() {
+    let outdated =
+        cached.kind == "synced" && cached.source == "lrclib" && cached.choice < CHOICE;
+    let state = match cached.kind.as_str() {
         "synced" if !cached.synced.is_empty() => Some(LyricsState::Synced {
             lines: cached.synced,
             source: cached.source,
@@ -380,7 +408,8 @@ fn load_cached_lyrics(track_id: TrackId) -> Option<LyricsState> {
         }
         "miss" => Some(LyricsState::Unavailable),
         _ => None,
-    }
+    };
+    state.map(|state| (state, outdated))
 }
 
 fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
@@ -391,6 +420,7 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
             synced: lines.clone(),
             plain: Vec::new(),
             checked_at: unix_now(),
+            choice: CHOICE,
         },
         LyricsState::Plain { lines, source } => CachedLyrics {
             kind: "plain".to_string(),
@@ -398,6 +428,7 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
             synced: Vec::new(),
             plain: lines.clone(),
             checked_at: unix_now(),
+            choice: CHOICE,
         },
         LyricsState::Instrumental => CachedLyrics {
             kind: "instrumental".to_string(),
@@ -405,6 +436,7 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
             synced: Vec::new(),
             plain: Vec::new(),
             checked_at: unix_now(),
+            choice: CHOICE,
         },
         LyricsState::Unavailable => CachedLyrics {
             kind: "miss".to_string(),
@@ -412,6 +444,7 @@ fn save_cached_lyrics(track_id: TrackId, state: &LyricsState) {
             synced: Vec::new(),
             plain: Vec::new(),
             checked_at: unix_now(),
+            choice: CHOICE,
         },
         _ => return,
     };
@@ -585,14 +618,17 @@ fn fetch_lrclib(agent: &ureq::Agent, req: &LyricsRequest) -> Option<LyricsState>
         }
     }
 
-    if let Ok(mut resp) = agent.get(url.as_str()).call()
-        && let Ok(item) = resp.body_mut().read_json::<LrclibResponse>()
-        && let Some(state) = convert_lrclib_item(item)
-    {
-        return Some(state);
+    let exact = agent
+        .get(url.as_str())
+        .call()
+        .ok()
+        .and_then(|mut resp| resp.body_mut().read_json::<LrclibResponse>().ok());
+    if exact.as_ref().is_some_and(|it| it.instrumental == Some(true)) {
+        return Some(LyricsState::Instrumental);
     }
 
-    // 2. Fallback /api/search if exact match missed (e.g. album tag differed)
+    // 2. /api/search: the other versions of the song. Their timing can differ
+    // by seconds, and the exact match may be the odd one out.
     let mut search_url = Url::parse("https://lrclib.net/api/search").ok()?;
     {
         let mut q = search_url.query_pairs_mut();
@@ -605,9 +641,26 @@ fn fetch_lrclib(agent: &ureq::Agent, req: &LyricsRequest) -> Option<LyricsState>
         q.append_pair("q", &query);
     }
 
-    let mut resp = agent.get(search_url.as_str()).call().ok()?;
-    let items: Vec<LrclibResponse> = resp.body_mut().read_json().ok()?;
+    let items: Option<Vec<LrclibResponse>> = agent
+        .get(search_url.as_str())
+        .call()
+        .ok()
+        .and_then(|mut resp| resp.body_mut().read_json().ok());
     let target_secs = req.duration_ms.map(|ms| ms as f64 / 1000.0);
+    let wanted = crate::core::lyrics_online::Query {
+        artist: req.artist.clone(),
+        title: req.title.clone(),
+    };
+    if let Some(lines) = agreed_timing(exact.as_ref(), items.as_deref(), &wanted, target_secs) {
+        return Some(LyricsState::Synced {
+            lines,
+            source: "lrclib".to_string(),
+        });
+    }
+    if let Some(state) = exact.and_then(convert_lrclib_item) {
+        return Some(state);
+    }
+    let items = items?;
 
     // Prefer synced result matching duration within +-5 seconds
     let best = items
@@ -632,6 +685,70 @@ fn fetch_lrclib(agent: &ureq::Agent, req: &LyricsRequest) -> Option<LyricsState>
         Some(item) => convert_lrclib_item(item),
         None => Some(LyricsState::Unavailable),
     }
+}
+
+/// How far apart two versions may be and still count as timed the same.
+const SAME_TIMING_MS: u64 = 250;
+
+/// Of all versions of this recording, the one most others agree with on when
+/// the lines are sung. `exact` is what LRCLIB itself takes for the song.
+fn agreed_timing(
+    exact: Option<&LrclibResponse>,
+    others: Option<&[LrclibResponse]>,
+    wanted: &crate::core::lyrics_online::Query,
+    target_s: Option<f64>,
+) -> Option<Vec<LyricLine>> {
+    let off = |it: &LrclibResponse| match (target_s, it.duration) {
+        (Some(target), Some(length)) => (target - length).abs(),
+        _ => 0.0,
+    };
+    let same_song = |it: &&LrclibResponse| {
+        let artist = it.artist_name.as_deref().unwrap_or_default();
+        let title = it.track_name.as_deref().unwrap_or_default();
+        off(it) <= 2.0 && crate::core::lyrics_online::matches(wanted, artist, title)
+    };
+    let others = others.unwrap_or_default().iter().filter(same_song);
+    let versions: Vec<_> = exact
+        .into_iter()
+        .chain(others)
+        .filter_map(|it| {
+            let lines = parse_lrc(it.synced_lyrics.as_deref()?);
+            (!lines.is_empty()).then_some((off(it), lines))
+        })
+        .collect();
+    let votes = |of: usize| {
+        let agree = |other: &(f64, Vec<LyricLine>)| {
+            timing_gap(&versions[of].1, &other.1).is_some_and(|gap| gap <= SAME_TIMING_MS)
+        };
+        versions.iter().filter(|other| agree(other)).count()
+    };
+    // most votes, then the closest length, then LRCLIB's order
+    let best = (0..versions.len()).min_by(|&a, &b| {
+        let by_votes = votes(b).cmp(&votes(a));
+        by_votes.then(versions[a].0.total_cmp(&versions[b].0))
+    })?;
+    versions.into_iter().nth(best).map(|(_, lines)| lines)
+}
+
+/// The usual difference between when two versions have the same line; `None`
+/// if they have too few lines in common.
+fn timing_gap(one: &[LyricLine], two: &[LyricLine]) -> Option<u64> {
+    let key = |line: &LyricLine| -> String {
+        let letters = line.text.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let mut times: std::collections::HashMap<String, Vec<u64>> = Default::default();
+    for line in two {
+        times.entry(key(line)).or_default().push(line.time_ms);
+    }
+    let mut gaps: Vec<u64> = one
+        .iter()
+        .map(|line| (key(line), line.time_ms))
+        .filter(|(key, _)| !key.is_empty())
+        .filter_map(|(key, time)| times.get(&key)?.iter().map(|t| t.abs_diff(time)).min())
+        .collect();
+    gaps.sort_unstable();
+    (gaps.len() >= 3).then(|| gaps[gaps.len() / 2])
 }
 
 fn convert_lrclib_item(item: LrclibResponse) -> Option<LyricsState> {
@@ -713,6 +830,67 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
     out
 }
 
+/// Stands in the lyrics where nobody sings.
+pub const BREAK: &str = "♪";
+/// A marked pause, or the time before the first line, shorter than this is none.
+const MIN_BREAK_MS: u64 = 3000;
+/// The same for a pause that is only guessed from a line's length.
+const MIN_GUESSED_BREAK_MS: u64 = 5000;
+
+/// Puts a [`BREAK`] wherever the singing stops for a while: before the first
+/// line, at lines without words, and after lines that are over long before the
+/// next one. When a line is over is not known, so it is judged by its length
+/// and how fast the rest of the song is sung.
+fn with_breaks(lines: Vec<LyricLine>, duration_ms: Option<u64>) -> Vec<LyricLine> {
+    let sung = |line: &LyricLine| line.text.chars().any(char::is_alphanumeric);
+    let letters = |line: &LyricLine| line.text.chars().count() as u64;
+    let mut paces: Vec<u64> = lines
+        .windows(2)
+        .filter(|pair| sung(&pair[0]) && sung(&pair[1]))
+        .map(|pair| (pair[1].time_ms - pair[0].time_ms) / letters(&pair[0]))
+        .collect();
+    paces.sort_unstable();
+    let pace = paces.get(paces.len() / 2).map_or(100, |pace| *pace);
+    let pace = pace.clamp(50, 400);
+
+    let pause = |time_ms| LyricLine {
+        time_ms,
+        text: BREAK.into(),
+    };
+    let mut out = Vec::with_capacity(lines.len() + 8);
+    let Some(first) = lines.iter().find(|line| sung(line)) else {
+        return lines;
+    };
+    if first.time_ms >= MIN_BREAK_MS {
+        out.push(pause(0));
+    }
+    let start = lines.partition_point(|line| line.time_ms < first.time_ms);
+    let mut rest = lines.into_iter().skip(start).peekable();
+    while let Some(line) = rest.next() {
+        if !sung(&line) {
+            continue;
+        }
+        // where the words end, if the lyrics say so
+        let marked = rest.next_if(|next| !sung(next)).map(|next| next.time_ms);
+        while rest.next_if(|next| !sung(next)).is_some() {}
+        let guessed = line.time_ms + 1000 + letters(&line) * pace * 5 / 4;
+        let next = rest.peek().map(|next| next.time_ms).or(duration_ms);
+        out.push(line);
+        let Some(next) = next else {
+            out.extend(marked.map(pause));
+            continue;
+        };
+        match marked {
+            Some(end) if next.saturating_sub(end) >= MIN_BREAK_MS => out.push(pause(end)),
+            None if next.saturating_sub(guessed) >= MIN_GUESSED_BREAK_MS => {
+                out.push(pause(guessed));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn parse_timestamp(tag: &str) -> Option<u64> {
     let (min_str, sec_part) = tag.split_once(':')?;
     let mins: u64 = min_str.trim().parse().ok()?;
@@ -751,6 +929,85 @@ fn split_plain_lines(raw: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timing_most_versions_agree_on_is_taken() {
+        let version = |start: u64, duration: f64, artist: &str| LrclibResponse {
+            track_name: Some("Song".into()),
+            artist_name: Some(artist.into()),
+            instrumental: None,
+            synced_lyrics: Some(
+                (0..5)
+                    .map(|n| format!("[00:{:02}.{:02}]line {n}\n", start / 100 + 4 * n, start % 100))
+                    .collect(),
+            ),
+            plain_lyrics: None,
+            duration: Some(duration),
+        };
+        let wanted = crate::core::lyrics_online::Query {
+            artist: "Band".into(),
+            title: "Song".into(),
+        };
+        let first = |exact: &LrclibResponse, others: &[LrclibResponse]| {
+            let lines = agreed_timing(Some(exact), Some(others), &wanted, Some(200.0));
+            lines.unwrap()[0].time_ms
+        };
+        let late = version(1230, 200.0, "Band");
+        let others = [
+            version(1010, 201.0, "Band"),
+            version(1000, 200.0, "Band"),
+            version(1020, 199.0, "Band"),
+            // other recordings and other songs have no say
+            version(1230, 230.0, "Band"),
+            version(1230, 240.0, "Band"),
+            version(1230, 200.0, "Somebody"),
+            version(1230, 200.0, "Else"),
+        ];
+        assert_eq!(first(&late, &others), 10_000);
+        // one against one: LRCLIB's own choice stays
+        assert_eq!(first(&late, &others[1..2]), 12_300);
+        assert_eq!(first(&late, &[]), 12_300);
+        assert!(agreed_timing(None, None, &wanted, None).is_none());
+    }
+
+    #[test]
+    fn a_note_stands_wherever_nobody_sings() {
+        let breaks = |lrc: &str, duration| -> Vec<(u64, String)> {
+            let lines = with_breaks(parse_lrc(lrc), duration);
+            lines.into_iter().map(|l| (l.time_ms, l.text)).collect()
+        };
+        let show = |lines: Vec<(u64, String)>| {
+            let show = lines.iter().map(|(time, text)| format!("{time} {text}"));
+            show.collect::<Vec<_>>()
+        };
+        // ten letters a second: "0123456789" is over after 1 + 1.25 s
+        let lrc = "[00:10]0123456789\n[00:11]0123456789\n[00:12]0123456789\n\
+                   [00:13]\n[00:14]0123456789\n[00:15]\n[00:16]♪\n[00:20]0123456789\n\
+                   [00:40]0123456789\n[00:41]0123456789";
+        assert_eq!(
+            show(breaks(lrc, Some(60_000))),
+            [
+                "0 ♪",
+                "10000 0123456789",
+                "11000 0123456789",
+                "12000 0123456789",
+                "14000 0123456789",
+                "15000 ♪",
+                "20000 0123456789",
+                "22250 ♪",
+                "40000 0123456789",
+                "41000 0123456789",
+                "43250 ♪",
+            ]
+        );
+        // slowly sung lines are not cut short
+        let slow = "[00:01]0123456789\n[00:09]0123456789\n[00:17]0123456789";
+        assert_eq!(breaks(slow, Some(25_000)).len(), 3);
+        assert_eq!(breaks(slow, None).len(), 3);
+        // nothing to sing at all stays as it is
+        assert_eq!(show(breaks("[00:05]", Some(9000))), ["5000 "]);
+        assert!(breaks("", None).is_empty());
+    }
 
     struct AttachmentDir(PathBuf);
 

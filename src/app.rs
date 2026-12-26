@@ -584,7 +584,7 @@ impl App {
             if self.loaded_lyrics_track == Some(loaded.track_id)
                 && self.lyrics_revision == loaded.revision
             {
-                self.lyrics = loaded.state;
+                self.lyrics = loaded.state.with_breaks(self.track_length());
             }
         }
         crate::ui::lyrics_attachment::poll(self);
@@ -881,11 +881,16 @@ impl App {
         self.hitboxes.invalidate();
     }
 
+    fn track_length(&self) -> Option<u64> {
+        let tagged = self.current_track().and_then(|track| track.duration_ms);
+        self.snapshot.duration_ms.or(tagged)
+    }
+
     pub(crate) fn apply_attached_lyrics(&mut self, track_id: TrackId, state: LyricsState) {
         if self.snapshot.track_id == Some(track_id) {
             self.loaded_lyrics_track = Some(track_id);
             self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
-            self.lyrics = state;
+            self.lyrics = state.with_breaks(self.track_length());
             self.lyrics_scroll = 0;
         }
     }
