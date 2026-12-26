@@ -36,6 +36,33 @@ jobs:
           name: music-linux-x86_64
           path: release-assets/music-linux-x86_64
 
+  build-linux-arm64:
+    name: Linux (ARM64)
+    # not newer than the glibc the release archive asks for
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ALSA development libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build release binary
+        run: cargo build --release --locked
+      - name: Prepare and verify artifact
+        run: |
+          mkdir -p release-assets
+          cp target/release/term-player release-assets/music-linux-aarch64
+          chmod +x release-assets/music-linux-aarch64
+          file -b release-assets/music-linux-aarch64 | grep -F 'ARM aarch64'
+          release-assets/music-linux-aarch64 --version | grep -E '^music-cli '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-linux-aarch64
+          path: release-assets/music-linux-aarch64
+          if-no-files-found: error
+
   build-windows-x64:
     name: Windows (x86_64)
     runs-on: windows-latest
@@ -93,6 +120,7 @@ jobs:
         include:
           # not newer than the glibc the release archive asks for
           - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { name: windows-x86_64.exe, os: windows-latest, target: x86_64-pc-windows-msvc }
           - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
           - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
@@ -227,7 +255,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux-x64, build-windows-x64, build-windows-x86, build-spotify-helper, build-arch, build-macos, build-android]
+    needs: [build-linux-x64, build-linux-arm64, build-windows-x64, build-windows-x86, build-spotify-helper, build-arch, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -236,13 +264,14 @@ jobs:
           merge-multiple: true
       - name: Generate release checksums
         working-directory: artifacts
-        run: sha256sum music.exe music-windows-x86.exe music-linux-x86_64 music-macos-arm64 music-macos-x86_64 music-cli-android.apk mcli-spotify-* music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
+        run: sha256sum music.exe music-windows-x86.exe music-linux-x86_64 music-linux-aarch64 music-macos-arm64 music-macos-x86_64 music-cli-android.apk mcli-spotify-* music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
             artifacts/music-linux-x86_64
+            artifacts/music-linux-aarch64
             artifacts/music.exe
             artifacts/music-windows-x86.exe
             artifacts/music-macos-arm64

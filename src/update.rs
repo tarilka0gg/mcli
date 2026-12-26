@@ -11,8 +11,16 @@ use std::time::Duration;
 
 /// The GitHub repository with the releases.
 const REPO: &str = "tarilka0gg/mcli";
-/// The program's name: the archives are `NAME-VERSION-linux-x86_64.tar.xz`.
+/// The program's name: the archives are `NAME-VERSION-SYSTEM.tar.xz`.
 const NAME: &str = "music";
+/// The system in the archive's name, for those that have one.
+const SYSTEM: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("linux-x86_64")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some("linux-aarch64")
+} else {
+    None
+};
 /// The folder of bundled tools beside the program in a release install.
 const TOOLS: &str = "music-tools";
 /// A bundled tool that updates itself, and how it is asked to.
@@ -42,11 +50,11 @@ pub fn run() -> Result<(), String> {
         println!("this {NAME} was built from source: update it with git pull and cargo build --release,\nor install the release archive: {page}");
         return Ok(());
     };
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    let Some(system) = SYSTEM else {
         println!("there is no release archive for this system: {page}");
         return Ok(());
-    }
-    let asset = format!("{NAME}-{latest}-linux-x86_64.tar.xz");
+    };
+    let asset = format!("{NAME}-{latest}-{system}.tar.xz");
     let url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset}");
     // beside the install, so the new files are moved in, not copied
     let tmp = dir.with_file_name(format!(".{NAME}-update-{}", std::process::id()));
