@@ -159,14 +159,16 @@ fn draw_local(frame: &mut Frame, app: &mut App, mut area: Rect) {
         }
     }
 
-    if area.height > 1 && matches!(app.local.location(), Some(LocalLocation::Folder(_))) {
+    if area.height > 1
+        && let Some(label) = app.local_play_all_label()
+    {
         let line = take_line(&mut area);
         draw_local_link(
             frame,
             app,
             line,
             line.x,
-            "F5 Play folder",
+            label,
             Style::default().fg(Color::Cyan),
             Some(HitAction::PlayFolder),
         );

@@ -643,19 +643,48 @@ impl App {
         }
     }
 
+    /// The artist whose list is open, or who is selected in the list of artists.
+    fn local_artist(&self) -> Option<&ArtistKey> {
+        let location =
+            self.local
+                .location()
+                .or_else(|| match &self.local_rows.get(self.selected_idx)?.key {
+                    LocalRowKey::Open(location) => Some(location),
+                    _ => None,
+                });
+        match location {
+            Some(LocalLocation::Artist(key)) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// What `F5` plays here, as it is told to the user.
+    pub fn local_play_all_label(&self) -> Option<&'static str> {
+        match self.local.location() {
+            Some(LocalLocation::Folder(_)) => Some("F5 Play folder"),
+            _ => self.local_artist().map(|_| "F5 Play artist"),
+        }
+    }
+
+    /// All songs of the open folder, or of an artist: album by album, then those without one.
     pub fn play_local_folder(&mut self) {
         if self.active_tab != SourceTab::Local {
             return;
         }
-        let Some(LocalLocation::Folder(path)) = self.local.location() else {
+        let index = &self.local.index;
+        let mut queue = if let Some(LocalLocation::Folder(path)) = self.local.location() {
+            index.recursive_queue(path, &self.tracks_by_id)
+        } else if let Some(artist) = self.local_artist().and_then(|key| index.artists.get(key)) {
+            let albums = artist.albums.values().flatten();
+            albums.chain(&artist.loose).copied().collect()
+        } else {
             return;
         };
-        let mut queue = self.local.index.recursive_queue(path, &self.tracks_by_id);
         queue.retain(|id| {
             matches!(&self.tracks_by_id[id].source, TrackSource::Local(path) if regular_file(path))
         });
         if queue.is_empty() {
-            self.set_status("No tracks in this folder");
+            self.set_status("No tracks here");
         } else {
             self.start_local_queue(queue, None);
         }
@@ -818,6 +847,54 @@ mod tests {
         app.selected_idx = 1;
         app.play_selected();
         assert_eq!(app.visible_ids, [nested.id]);
+    }
+
+    #[test]
+    fn all_songs_of_an_artist_play_from_the_list_and_from_inside() {
+        let fixture = TestLibrary::new();
+        let make = |path: &str, artist: &str, album: &str| {
+            let mut track = fixture.track(path);
+            track.artist = artist.into();
+            track.album = album.into();
+            track
+        };
+        let single = make("a.mp3", "Nujabes", "");
+        let second = make("b.mp3", "Nujabes", "Spiritual State");
+        let first = make("c.mp3", "Nujabes", "Modal Soul");
+        let other = make("d.mp3", "Aphex Twin", "Drukqs");
+        let mut config = AppConfig::default();
+        config.shuffle = false;
+        let (mut app, _, _) = App::for_test(config);
+        app.roots = vec![fixture.0.clone()];
+        app.tracks_by_id
+            .extend([&single, &second, &first, &other].map(|track| (track.id, track.clone())));
+        app.reindex_library();
+        assert_eq!(app.local_play_all_label(), None);
+        app.play_local_folder();
+        assert!(app.queue.track_ids().is_empty());
+
+        app.switch_local_view(LocalView::Artists);
+        app.selected_idx = 1;
+        assert_eq!(app.local_play_all_label(), Some("F5 Play artist"));
+        app.play_local_folder();
+        assert_eq!(app.queue.track_ids(), [first.id, second.id, single.id]);
+
+        app.selected_idx = 0;
+        app.play_local_folder();
+        assert_eq!(app.queue.track_ids(), [other.id]);
+
+        // inside, whatever is selected there
+        app.selected_idx = 1;
+        app.play_selected();
+        for row in 0..app.local_rows.len() {
+            app.selected_idx = row;
+            app.play_local_folder();
+            assert_eq!(app.queue.track_ids(), [first.id, second.id, single.id]);
+        }
+        // one of the albums: only a folder or an artist is played whole
+        app.selected_idx = 1;
+        app.play_selected();
+        assert_eq!(app.local_play_all_label(), None);
     }
 
     #[test]

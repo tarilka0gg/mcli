@@ -111,7 +111,7 @@ music ~/Music    # a specific folder
 | `N` `P` | Next / previous |
 | `C` | Show the playing track in the list (leaves folders and search) |
 | `1` `2` `3` | Local / SoundCloud / Spotify (once signed in) |
-| `F1` `F4` | All tracks / folders as playlists (`F5` plays a whole folder) |
+| `F1` `F2` `F3` `F4` | All tracks / albums / artists / folders as playlists (`F5` plays a whole folder, or everything of an artist) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
 | `X` `R` | Shuffle (the whole list, each song once) / repeat (off, all, one) |
 | `l` | Loop this track on/off |
