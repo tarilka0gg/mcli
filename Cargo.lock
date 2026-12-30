@@ -2722,9 +2722,6 @@ dependencies = [
  "unicode-width",
  "ureq",
  "url",
- "wasapi",
- "windows",
- "windows-sys 0.61.2",
  "zbus",
 ]
 
@@ -3094,19 +3091,6 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
-]
-
-[[package]]
-name = "wasapi"
-version = "0.27.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58b35dbcb6fae6fbaba9f6f52a22686bb405978ee112ed6eb33d98bd63c97583"
-dependencies = [
- "log",
- "num-integer",
- "thiserror 2.0.21",
- "windows",
- "windows-core",
 ]
 
 [[package]]

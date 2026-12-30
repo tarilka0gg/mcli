@@ -3,7 +3,7 @@ use crate::core::audio::PcmBlock;
 use crate::core::audio::eq::OutputDsp;
 use crate::core::queue::QueueTransition;
 #[cfg(not(target_os = "android"))]
-use crate::core::types::{OutputFormatInfo, OutputMode};
+use crate::core::types::OutputFormatInfo;
 #[cfg(not(target_os = "android"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(not(target_os = "android"))]
@@ -214,7 +214,6 @@ impl SharedOutput {
             device_name: dev_name,
             sample_rate,
             channels,
-            mode: OutputMode::Shared,
         };
 
         let engine_cb = CallbackState {
@@ -543,7 +542,6 @@ impl CallbackState {
         }
     }
 }
-
 
 /// Frames per device period on Linux. The ALSA default through PipeWire keeps
 /// only ~20 ms queued, which goes silent for most of every cycle when the

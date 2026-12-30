@@ -27,11 +27,7 @@ use symphonia::core::meta::{Metadata, MetadataLog};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{Duration as Ticks, Timestamp};
 
-pub const PROGRAM: &str = if cfg!(windows) {
-    "mcli-spotify.exe"
-} else {
-    "mcli-spotify"
-};
+pub const PROGRAM: &str = "mcli-spotify";
 /// Sound held here, on top of what the helper has downloaded: 2 seconds.
 const HELD_BYTES: usize = 2 * RATE as usize * FRAME_BYTES;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(35);

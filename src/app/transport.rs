@@ -645,7 +645,7 @@ mod tests {
     use crate::config::AppConfig;
     use crate::core::audio::AudioEngine;
     use crate::core::library::tests::TestLibrary;
-    use crate::core::media_controls::{Command, PlaybackStatus, WindowAction};
+    use crate::core::media_controls::{Command, PlaybackStatus};
     use crossbeam_channel::Receiver;
     use std::time::{Duration, Instant};
 
@@ -788,14 +788,6 @@ mod tests {
         app.media_command(Command::Stop);
         assert!(matches!(audio.try_recv(), Ok(AudioCommand::Stop)));
         assert!(app.media_snapshot().track_id.is_none());
-        assert_eq!(
-            app.media_command(Command::ShowWindow),
-            Some(WindowAction::Show)
-        );
-        assert_eq!(
-            app.media_command(Command::ToggleWindowVisibility),
-            Some(WindowAction::Toggle)
-        );
         app.media_command(Command::Quit);
         assert!(app.should_quit);
     }

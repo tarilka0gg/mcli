@@ -233,9 +233,7 @@ pub fn probe(writer: &mut impl Write) -> (TerminalCaps, Vec<Event>, bool) {
 
 fn start(writer: &mut impl Write, shared: Option<&str>) -> io::Result<Instant> {
     let deadline = Instant::now() + DEADLINE;
-    if cfg!(unix) {
-        writer.write_all(KEYBOARD_QUERY)?;
-    }
+    writer.write_all(KEYBOARD_QUERY)?;
     if let Some(name) = shared {
         use base64::Engine as _;
         // One RGB pixel the terminal must read from shared memory: only a terminal
@@ -251,7 +249,6 @@ fn start(writer: &mut impl Write, shared: Option<&str>) -> io::Result<Instant> {
     Ok(deadline)
 }
 
-#[cfg(unix)]
 pub(super) fn platform_geometry() -> Geometry {
     let Ok(size) = rustix::termios::tcgetwinsize(io::stdout()) else {
         return Geometry::default();
@@ -268,7 +265,6 @@ pub(super) fn platform_geometry() -> Geometry {
     }
 }
 
-#[cfg(unix)]
 fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let stdin = io::stdin();
@@ -318,143 +314,6 @@ fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> 
     Ok((replies, replay(&ordinary)))
 }
 
-#[cfg(windows)]
-pub(super) fn platform_geometry() -> Geometry {
-    use windows_sys::Win32::System::Console::*;
-    // These APIs write to caller-owned structures and do not close the standard handle.
-    unsafe {
-        let output = GetStdHandle(STD_OUTPUT_HANDLE);
-        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
-        let grid = (GetConsoleScreenBufferInfo(output, &mut info) != 0).then(|| {
-            let window = info.srWindow;
-            (
-                (window.Right - window.Left + 1) as u16,
-                (window.Bottom - window.Top + 1) as u16,
-            )
-        });
-        let mut font = CONSOLE_FONT_INFO::default();
-        let fallback = if GetCurrentConsoleFont(output, 0, &mut font) != 0 {
-            valid_cell(font.dwFontSize.X as u16, font.dwFontSize.Y as u16)
-        } else {
-            None
-        };
-        Geometry { grid, fallback }
-    }
-}
-
-#[cfg(windows)]
-fn platform_probe(writer: &mut impl Write) -> io::Result<(Replies, Vec<Event>)> {
-    use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-    use windows_sys::Win32::System::{Console::*, Threading::WaitForSingleObject};
-    struct RestoreMode(HANDLE, u32);
-    impl Drop for RestoreMode {
-        fn drop(&mut self) {
-            // The input handle is borrowed from the process.
-            unsafe { SetConsoleMode(self.0, self.1) };
-        }
-    }
-    unsafe {
-        let handle = GetStdHandle(STD_INPUT_HANDLE);
-        let output = GetStdHandle(STD_OUTPUT_HANDLE);
-        let mut mode = 0;
-        let mut output_mode = 0;
-        if GetConsoleMode(handle, &mut mode) == 0
-            || GetConsoleMode(output, &mut output_mode) == 0
-            || output_mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0
-        {
-            return Ok(Default::default());
-        }
-        // A Windows Terminal host can deliver DA through ConPTY. The environment
-        // variable selects VT input for the probe, never the graphics protocol.
-        let _restore = if std::env::var_os("WT_SESSION").is_some()
-            && mode & ENABLE_VIRTUAL_TERMINAL_INPUT == 0
-        {
-            (SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_INPUT) != 0)
-                .then_some(RestoreMode(handle, mode))
-        } else {
-            None
-        };
-        let deadline = start(writer, None)?;
-        let mut captured = Vec::new();
-        let mut records = [INPUT_RECORD::default(); 128];
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            if WaitForSingleObject(handle, (left.as_millis() as u32).max(1)) != WAIT_OBJECT_0 {
-                break;
-            }
-            let mut count = 0;
-            if ReadConsoleInputW(
-                handle,
-                records.as_mut_ptr(),
-                records.len() as u32,
-                &mut count,
-            ) == 0
-            {
-                break;
-            }
-            captured.extend_from_slice(&records[..count as usize]);
-        }
-
-        // ConPTY replies can be carried as virtual-key-zero Unicode input records.
-        // Leave physical keys, mouse, focus and window records intact for Crossterm.
-        let mut stream = Vec::new();
-        let mut positions = Vec::new();
-        for (index, record) in captured.iter().enumerate() {
-            let byte = if u32::from(record.EventType) == KEY_EVENT {
-                let key = record.Event.KeyEvent;
-                if key.bKeyDown == 0 && key.wVirtualKeyCode == 0 {
-                    continue;
-                }
-                (key.bKeyDown != 0 && key.wVirtualKeyCode == 0)
-                    .then(|| u8::try_from(key.uChar.UnicodeChar).ok())
-                    .flatten()
-            } else {
-                None
-            };
-            stream.push(byte.unwrap_or(0xff));
-            positions.push(index);
-        }
-        let (replies, consumed) = split_replies(&stream);
-        let mut discard = vec![false; captured.len()];
-        for (stream_index, removed) in consumed.into_iter().enumerate() {
-            if removed {
-                let index = positions[stream_index];
-                discard[index] = true;
-                if let Some(next) = captured.get(index + 1)
-                    && u32::from(next.EventType) == KEY_EVENT
-                    && next.Event.KeyEvent.bKeyDown == 0
-                    && next.Event.KeyEvent.wVirtualKeyCode == 0
-                    && next.Event.KeyEvent.uChar.UnicodeChar
-                        == captured[index].Event.KeyEvent.uChar.UnicodeChar
-                {
-                    discard[index + 1] = true;
-                }
-            }
-        }
-        let ordinary: Vec<_> = captured
-            .into_iter()
-            .zip(discard)
-            .filter_map(|(record, removed)| (!removed).then_some(record))
-            .collect();
-        let mut offset = 0;
-        while offset < ordinary.len() {
-            let mut count = 0;
-            if WriteConsoleInputW(
-                handle,
-                ordinary[offset..].as_ptr(),
-                (ordinary.len() - offset) as u32,
-                &mut count,
-            ) == 0
-                || count == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            offset += count as usize;
-        }
-        Ok((replies, vec![]))
-    }
-}
-
-#[cfg(any(unix, test))]
 fn replay(bytes: &[u8]) -> Vec<Event> {
     use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
     let mut result = Vec::new();
@@ -515,7 +374,6 @@ fn replay(bytes: &[u8]) -> Vec<Event> {
     result
 }
 
-#[cfg(any(unix, test))]
 fn escape_event(bytes: &[u8]) -> Option<(usize, Event)> {
     use crossterm::event::{
         KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M, MediaKeyCode, MouseButton as B,

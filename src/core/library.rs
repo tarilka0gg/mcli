@@ -81,15 +81,6 @@ enum LibraryEntry {
 
 fn classify_entry(entry: DirEntry) -> std::io::Result<LibraryEntry> {
     let path = entry.path();
-    #[cfg(windows)]
-    let kind = {
-        let metadata = fs::symlink_metadata(&path)?;
-        if is_link(&metadata) {
-            return Ok(LibraryEntry::Skip);
-        }
-        metadata.file_type()
-    };
-    #[cfg(not(windows))]
     let kind = entry.file_type()?;
     Ok(if kind.is_symlink() {
         LibraryEntry::Skip
@@ -109,14 +100,6 @@ fn classify_entry(entry: DirEntry) -> std::io::Result<LibraryEntry> {
 }
 
 pub(crate) fn is_link(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
     metadata.file_type().is_symlink()
 }
 
@@ -316,24 +299,7 @@ pub(crate) mod tests {
         let track = fixture.track("music/child/track.mp3");
         let playlist = fixture.file("music/child/list.M3U8", b"#EXTM3U");
         let link = directory.join("loop");
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&root, &link).unwrap();
-        #[cfg(windows)]
-        {
-            // Create the junction on the local build volume when the workspace is a share.
-            let args = format!("mklink /J \"{}\" \"{}\"", link.display(), root.display());
-            use std::os::windows::process::CommandExt;
-            let result = std::process::Command::new("cmd.exe")
-                .args(["/D", "/S", "/C"])
-                .raw_arg(format!("\"{args}\""))
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
         assert!(!real_directory(&link));
         let mut tracks = Vec::new();
         let mut directories = Vec::new();
@@ -360,10 +326,7 @@ pub(crate) mod tests {
             },
             || Instant::now() >= deadline,
         );
-        #[cfg(unix)]
         fs::remove_file(&link).unwrap();
-        #[cfg(windows)]
-        fs::remove_dir(&link).unwrap();
         assert!(finished);
         assert_eq!(directories, [root, directory, empty]);
         assert_eq!(tracks, [track.id]);
@@ -373,13 +336,6 @@ pub(crate) mod tests {
 
 pub fn stable_track_id(path: &Path) -> TrackId {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    #[cfg(windows)]
-    path.components()
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .to_lowercase()
-        .hash(&mut hasher);
-    #[cfg(not(windows))]
     path.hash(&mut hasher);
     hasher.finish()
 }

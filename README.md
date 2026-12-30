@@ -200,9 +200,9 @@ mcli is not made or endorsed by Spotify.
 
 ## Credits
 
-mcli started from [noobsera13-hash/music-cli](https://github.com/noobsera13-hash/music-cli) by noobsera13-hash and its contributors. This version drops YouTube Music, Yandex Music and internet radio, is English-only, adds the SoundCloud saving and mirroring, and reworks audio and drawing for lower CPU, memory and wakeups.
+mcli started from [noobsera13-hash/music-cli](https://github.com/noobsera13-hash/music-cli) by noobsera13-hash and its contributors. This version is for Linux only, drops Yandex Music and internet radio, is English-only, adds the SoundCloud saving and mirroring, and reworks audio and drawing for lower CPU, memory and wakeups.
 
-The Windows, macOS, Termux and Android code from the original is still in the tree but is not tested here.
+The Termux and Android code from the original is still in the tree but is not tested here. Windows and macOS were dropped after 1.6.0.
 
 The layered cover styles are drawn by [underlay](https://github.com/tarilka0gg/underlay); its half-size letters are rendered from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) Bold, © The JetBrains Mono Project Authors, under the SIL Open Font License 1.1.
 

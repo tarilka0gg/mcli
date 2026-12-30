@@ -4,7 +4,6 @@
 
    | Terminal | Where to configure |
    | --- | --- |
-   | Windows Terminal | Settings → profile → Appearance → Transparency. In the profile JSON use `"opacity": 85`, and `"useAcrylic": true` for blur. [Docs](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance) |
    | Alacritty | In `alacritty.toml`, add `opacity = 0.85` to the `[window]` section. [Docs](https://alacritty.org/config-alacritty.html) |
    | Kitty | In `kitty.conf`, add `background_opacity 0.85`. [Docs](https://sw.kovidgoyal.net/kitty/conf/#opt-kitty.background_opacity) |
    | WezTerm | In your `.wezterm.lua` config table, add `window_background_opacity = 0.85`. [Docs](https://wezterm.org/config/appearance.html#window-background-opacity) |
@@ -15,4 +14,4 @@
 
 ## If you see squares instead of characters
 
-Pick a font that covers the languages and emoji you need. The transport icons can be changed with `A`. Run `music --ascii` for ASCII borders, bars and uncoloured covers. To use this mode permanently, add `"compatibility_mode": true` to the JSON settings; `music --cache-info` shows the exact path. The player also enables this mode in the legacy Windows Console Host, the Linux TTY (`TERM=linux`), limited terminals, and when `NO_COLOR` is set. Track titles and lyrics still need a terminal font with the right glyphs.
+Pick a font that covers the languages and emoji you need. The transport icons can be changed with `A`. Run `music --ascii` for ASCII borders, bars and uncoloured covers. To use this mode permanently, add `"compatibility_mode": true` to the JSON settings; `music --cache-info` shows the exact path. The player also enables this mode in the Linux TTY (`TERM=linux`), limited terminals, and when `NO_COLOR` is set. Track titles and lyrics still need a terminal font with the right glyphs.

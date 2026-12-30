@@ -1,6 +1,6 @@
 use super::{CallbackState, OutputDsp, OutputSharedState, PcmBlock};
 use crate::core::audio::BLOCK_FRAMES;
-use crate::core::types::{OutputFormatInfo, OutputMode};
+use crate::core::types::OutputFormatInfo;
 use crossbeam_channel::{Receiver, bounded};
 use ringbuf::{HeapCons, HeapProd};
 use std::io::Write;
@@ -59,7 +59,6 @@ impl SharedOutput {
                 device_name: DEVICE_NAME.into(),
                 sample_rate: SAMPLE_RATE,
                 channels: CHANNELS,
-                mode: OutputMode::Shared,
             },
             errors,
         };

@@ -41,8 +41,6 @@ fn archive() -> Option<&'static str> {
         ("linux", "x86_64") => "soloist_release_x86_64.tar.gz",
         ("linux", "aarch64") => "soloist_release_arm64.tar.gz",
         ("linux", "arm") => "soloist_release_arm32.tar.gz",
-        ("macos", "aarch64") => "soloist_release_osx_arm64.tar.gz",
-        ("windows", "x86_64") => "soloist_release_windows_x86_64.zip",
         _ => return None,
     })
 }
@@ -69,11 +67,7 @@ impl Folder {
     }
 
     fn program(&self) -> Option<PathBuf> {
-        let name = if cfg!(windows) {
-            "soloist.exe"
-        } else {
-            "soloist"
-        };
+        let name = "soloist";
         // the archive may put everything in a folder of its own
         let base = self.0.join("program");
         let inside = fs::read_dir(&base)
@@ -139,7 +133,6 @@ pub fn install(folder: &Folder, key: Option<&str>) -> Result<(), String> {
 
 fn private_dir(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
@@ -327,7 +320,6 @@ struct Process(Child);
 
 impl Drop for Process {
     fn drop(&mut self) {
-        #[cfg(unix)]
         if let Some(pid) = rustix::process::Pid::from_raw(self.0.id() as i32) {
             // a polite end: it says goodbye to Spotify and tidies its files
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
@@ -982,7 +974,7 @@ impl Player {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

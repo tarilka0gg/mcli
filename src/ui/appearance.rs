@@ -1,21 +1,13 @@
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use std::io::{self, IsTerminal};
 
 pub fn auto_compatibility() -> bool {
     let term = std::env::var("TERM").unwrap_or_default();
-    let modern_windows = ["WT_SESSION", "TERM_PROGRAM", "ConEmuANSI", "MSYSTEM"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some());
     std::env::var_os("NO_COLOR").is_some()
         || matches!(
             term.as_str(),
             "linux" | "dumb" | "vt100" | "vt220" | "cons25"
         )
-        || (cfg!(windows)
-            && io::stdout().is_terminal()
-            && !modern_windows
-            && !term.starts_with("xterm"))
 }
 
 pub fn apply_compatibility(buffer: &mut Buffer) {
@@ -52,44 +44,6 @@ pub fn apply_compatibility(buffer: &mut Buffer) {
         }
         cell.bg = Color::Reset;
         cell.modifier.remove(Modifier::DIM);
-    }
-}
-
-#[derive(Default)]
-pub struct ConsoleEncoding {
-    #[cfg(windows)]
-    previous: Option<u32>,
-}
-
-impl ConsoleEncoding {
-    pub fn utf8() -> Self {
-        #[cfg(windows)]
-        if io::stdout().is_terminal() {
-            use windows_sys::Win32::System::Console::{GetConsoleOutputCP, SetConsoleOutputCP};
-            const UTF8: u32 = 65001;
-            // Change the attached output console only. Rust already writes UTF-8 to pipes.
-            let previous = unsafe { GetConsoleOutputCP() };
-            if previous != 0 && previous != UTF8 && unsafe { SetConsoleOutputCP(UTF8) } != 0 {
-                return Self {
-                    previous: Some(previous),
-                };
-            }
-        }
-        Self::default()
-    }
-}
-
-impl Drop for ConsoleEncoding {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(previous) = self.previous {
-            use windows_sys::Win32::System::Console::{GetConsoleOutputCP, SetConsoleOutputCP};
-            unsafe {
-                if GetConsoleOutputCP() == 65001 {
-                    SetConsoleOutputCP(previous);
-                }
-            }
-        }
     }
 }
 

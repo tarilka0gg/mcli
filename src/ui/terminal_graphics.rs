@@ -1552,7 +1552,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn shared_memory_layers_send_a_name_and_old_objects_are_unlinked() {
         let mut manager = manager(GraphicsProtocol::Kitty);

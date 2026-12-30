@@ -76,7 +76,7 @@ impl TextField {
             return false;
         }
         let modifiers = key.modifiers - KeyModifiers::SHIFT;
-        // Windows can report printable AltGr input as Ctrl+Alt.
+        // Some terminals report printable AltGr input as Ctrl+Alt.
         if let KeyCode::Char(ch) = key.code
             && !ch.is_control()
             && (modifiers.is_empty() || modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT))

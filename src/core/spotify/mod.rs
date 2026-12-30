@@ -18,18 +18,13 @@ use std::process::Command;
 
 /// Something the user should see in the browser.
 pub fn open_in_browser(url: &str) -> bool {
-    let (program, first): (&str, &[&str]) = if cfg!(windows) {
-        ("rundll32", &["url.dll,FileProtocolHandler"])
-    } else if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else if cfg!(target_os = "android") {
-        ("termux-open-url", &[])
+    let program = if cfg!(target_os = "android") {
+        "termux-open-url"
     } else {
-        ("xdg-open", &[])
+        "xdg-open"
     };
     !cfg!(test)
         && Command::new(program)
-            .args(first)
             .arg(url)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

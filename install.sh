@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# music-cli installer for Linux and macOS
+# music-cli installer for Linux
 # Usage: curl -fsSL https://raw.githubusercontent.com/noobsera13-hash/music-cli/main/install.sh | sh -s -- [--name NAME]
 
 set -eu
@@ -38,11 +38,7 @@ esac
 if "$purge" && ! "$uninstall"; then die "--purge-data requires --uninstall."; fi
 
 hash_file() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum < "$1"
-    else
-        shasum -a 256 < "$1"
-    fi | awk '{ print tolower($1) }'
+    sha256sum < "$1" | awk '{ print tolower($1) }'
 }
 
 owned() {
@@ -82,7 +78,7 @@ purge_data() {
     # Soloist, its key and its Spotify login
     rm -rf -- "$data_dir/soloist"
     rm -f -- "$data_dir/config.json" "$data_dir/config.lock" "$data_dir/library_cache.json" \
-        "$data_dir/ytm-session" "$data_dir/ym-session" "$data_dir/sc-session" \
+        "$data_dir/youtube-session" "$data_dir/youtube-songs.json" "$data_dir/ytm-session" "$data_dir/ym-session" "$data_dir/sc-session" \
         "$data_dir/spotify-session" "$data_dir/spotify-session.lock" "$data_dir/spotify.log" \
         "$data_dir/playlists.json" "$data_dir/imported-playlists.json" \
         "$data_dir/playlists.lock" "$data_dir/imported-playlists.lock" "$data_dir/bin/yt-dlp"
@@ -99,8 +95,7 @@ purge_data() {
     printf 'Purged settings, caches, sessions, imported playlists and helper. Library and downloads remain in place.\n'
 }
 
-command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
-    die "sha256sum or shasum is required."
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required."
 if "$uninstall"; then
     target="$bin_dir/$name"
     if [ -e "$target" ] || [ -L "$target" ]; then
@@ -127,11 +122,8 @@ arch=$(uname -m)
 case "$os:$arch" in
     Linux:x86_64|Linux:amd64) asset=music-linux-x86_64 ;;
     Linux:aarch64|Linux:arm64) asset=music-linux-aarch64 ;;
-    Darwin:arm64) asset=music-macos-arm64 ;;
-    Darwin:x86_64) asset=music-macos-x86_64 ;;
     Linux:*) die "No prebuilt binary for this architecture. A manual source build needs Rust, ALSA development packages and may use several GB." ;;
-    Darwin:*) die "Unsupported macOS architecture: $arch." ;;
-    *) die "Unsupported OS: $os. On Windows use install.ps1." ;;
+    *) die "Unsupported OS: $os." ;;
 esac
 
 if command -v curl >/dev/null 2>&1; then
@@ -144,9 +136,7 @@ fi
 
 mkdir -p "$bin_dir"
 stage=$(mktemp -d "$bin_dir/.music-cli.XXXXXXXX")
-src_tmp=
 cleanup() {
-    if [ -n "$src_tmp" ]; then rm -rf -- "$src_tmp"; fi
     rm -f -- "$stage"/release.json "$stage"/player "$stage"/sums "$stage"/owner "$stage"/launch
     rmdir -- "$stage"
 }
@@ -176,33 +166,18 @@ release_has_asset() {
     awk -F '"' -v asset="$1" '$2 == "name" && $4 == asset { found = 1 } END { exit !found }' "$stage/release.json"
 }
 
-if [ "$os" = Darwin ] && [ "$has_release_json" -eq 1 ] && ! release_has_asset "$asset"; then
-    printf '%s has no %s. Building from source (%s).\n' "$tag" "$asset" "$ref"
-    src_tmp=$(mktemp -d "${TMPDIR:-/tmp}/music-cli.XXXXXXXX")
-    fetch "https://codeload.github.com/$repo/tar.gz/$ref" "$src_tmp/source.tar.gz" ||
-        die "Could not download the source archive."
-    tar -xzf "$src_tmp/source.tar.gz" -C "$src_tmp" --strip-components 1 ||
-        die "Could not extract the source archive."
-    [ -f "$src_tmp/scripts/build-macos.sh" ] || die "The source ref does not contain scripts/build-macos.sh."
-    BIN_DIR="$bin_dir" sh "$src_tmp/scripts/build-macos.sh" --name "$name"
-    exit 0
-fi
-
 if ! fetch "$release/$asset" "$stage/player"; then
-    if [ "$os" = Linux ]; then
-        die "No usable $asset in $tag. A manual source build needs Rust, ALSA development packages and may use several GB."
-    fi
-    die "Could not download $asset from $tag."
+    die "No usable $asset in $tag. A manual source build needs Rust, ALSA development packages and may use several GB."
 fi
 
 actual=$(hash_file "$stage/player")
 [ "${#actual}" -eq 64 ] || die "Could not compute the release SHA-256."
-if [ "$os" = Darwin ] || [ "$has_release_json" -eq 0 ] || release_has_asset SHA256SUMS; then
+if [ "$has_release_json" -eq 0 ] || release_has_asset SHA256SUMS; then
     if fetch "$release/SHA256SUMS" "$stage/sums"; then
         expected=$(awk -v asset="$asset" '{ file=$2; sub(/\r$/, "", file); sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == asset) print tolower($1) }' "$stage/sums")
         [ -n "$expected" ] && [ "$actual" = "$expected" ] ||
             die "SHA-256 mismatch or missing/duplicate checksum for $asset."
-    elif [ "$os" = Darwin ] || [ "$has_release_json" -eq 1 ]; then
+    elif [ "$has_release_json" -eq 1 ]; then
         die "Could not download SHA256SUMS."
     else
         printf '%s has no SHA256SUMS asset.\n' "$tag" >&2
@@ -213,30 +188,23 @@ fi
 
 chmod 755 "$stage/player"
 verify_launch() {
-    if [ "$os" = Darwin ]; then
-        version=$(perl -e 'alarm 10; exec @ARGV or die $!' -- "$1" --version </dev/null) || return 1
-    else
-        command -v timeout >/dev/null || die "timeout is required to test the release binary."
-        case "$tag" in
-            v0.2.0|v0.2.1|v0.3.0|v0.3.1)
-                # Old builds interpret --version as a path. Run without a controlling
-                # TTY so the expected Rust startup error is captured without a TUI.
-                command -v setsid >/dev/null || die "setsid is required to test the legacy release."
-                setsid --wait timeout --kill-after=2s 10s "$1" --version </dev/null > "$stage/launch" 2>&1 && return 0
-                grep -q '^Error: ' "$stage/launch"
-                return
-                ;;
-        esac
-        version=$(timeout --kill-after=2s 10s "$1" --version </dev/null) || return 1
-    fi
+    command -v timeout >/dev/null || die "timeout is required to test the release binary."
+    case "$tag" in
+        v0.2.0|v0.2.1|v0.3.0|v0.3.1)
+            # Old builds interpret --version as a path. Run without a controlling
+            # TTY so the expected Rust startup error is captured without a TUI.
+            command -v setsid >/dev/null || die "setsid is required to test the legacy release."
+            setsid --wait timeout --kill-after=2s 10s "$1" --version </dev/null > "$stage/launch" 2>&1 && return 0
+            grep -q '^Error: ' "$stage/launch"
+            return
+            ;;
+    esac
+    version=$(timeout --kill-after=2s 10s "$1" --version </dev/null) || return 1
     case "$version" in 'music-cli '*) return 0 ;; *) return 1 ;; esac
 }
 
 if ! verify_launch "$stage/player"; then
-    if [ "$os" = Linux ]; then
-        die "The release binary could not launch. Check that the ALSA runtime and a compatible glibc are installed."
-    fi
-    die "The release binary could not launch on this Mac."
+    die "The release binary could not launch. Check that the ALSA runtime and a compatible glibc are installed."
 fi
 target="$bin_dir/$name"
 # Recheck after network I/O in case the command appeared while downloading.

@@ -202,13 +202,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
                 )
             })
             .unwrap_or_else(|| {
-                match std::env::consts::OS {
-                    "windows" => "WASAPI",
-                    "linux" => "ALSA",
-                    "macos" => "CoreAudio",
-                    _ => "CPAL",
-                }
-                .to_string()
+                "ALSA".to_string()
             });
         let key = Style::default().fg(Color::Rgb(190, 198, 212));
         let dim = Style::default().fg(Color::Rgb(100, 108, 122));
@@ -285,13 +279,9 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tabs: &[SourceTab]) {
         Line::from("  d                 on SoundCloud: download likes and playlists"),
         Line::from("  y                 another version of a song played from YouTube"),
         Line::from(format!("  shift+l           {} login / account", names[1..].join(" or "))),
-        #[cfg(windows)]
-        Line::from("  o                 settings (DAC select / WASAPI Shared & Exclusive)"),
         #[cfg(target_os = "linux")]
         Line::from("  o                 settings (DAC select / ALSA & PipeWire)"),
-        #[cfg(target_os = "macos")]
-        Line::from("  o                 settings (DAC select / CoreAudio)"),
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        #[cfg(not(target_os = "linux"))]
         Line::from("  o                 settings (audio device select)"),
         Line::from("  ? / , / esc       close help"),
         Line::from("  q                 quit"),

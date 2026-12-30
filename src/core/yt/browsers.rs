@@ -12,29 +12,6 @@ const COOKIES: &str = "cookies.sqlite";
 
 /// Where each browser has its profiles.
 fn roots() -> Vec<(&'static str, PathBuf)> {
-    #[cfg(windows)]
-    let (base, places) = (
-        std::env::var_os("APPDATA").map(PathBuf::from),
-        [
-            ("Firefox", "Mozilla/Firefox/Profiles"),
-            ("Zen", "zen/Profiles"),
-            ("LibreWolf", "librewolf/Profiles"),
-            ("Floorp", "Floorp/Profiles"),
-            ("Waterfox", "Waterfox/Profiles"),
-        ],
-    );
-    #[cfg(target_os = "macos")]
-    let (base, places) = (
-        std::env::home_dir().map(|home| home.join("Library/Application Support")),
-        [
-            ("Firefox", "Firefox/Profiles"),
-            ("Zen", "zen/Profiles"),
-            ("LibreWolf", "librewolf/Profiles"),
-            ("Floorp", "Floorp/Profiles"),
-            ("Waterfox", "Waterfox/Profiles"),
-        ],
-    );
-    #[cfg(not(any(windows, target_os = "macos")))]
     let (base, places) = (
         std::env::home_dir(),
         [
@@ -93,7 +70,6 @@ impl Copy {
             .unwrap_or_else(std::env::temp_dir);
         let path = base.join(format!("mcli-cookies-{}-{number}", std::process::id()));
         let mut folder = fs::DirBuilder::new();
-        #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         // an error if somebody else has made it before
         folder.create(&path)?;

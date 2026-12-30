@@ -42,5 +42,5 @@ The terminal player has two sources: the local library and SoundCloud. To log in
 
 ## Limitations
 
-- The terminal version supports only the shared PulseAudio output; route selection is handled by Android. CPAL AAudio is used in apps with a Java context. Linux MPRIS, Windows WASAPI Exclusive and Discord Rich Presence are not available in a regular Termux session.
+- The terminal version supports only the shared PulseAudio output; route selection is handled by Android. CPAL AAudio is used in apps with a Java context. Linux MPRIS and Discord Rich Presence are not available in a regular Termux session.
 - Android may kill Termux when memory runs low or under power-saving rules. For system media buttons and the lock screen, use the native APK.

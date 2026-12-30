@@ -3,14 +3,11 @@
 //! The terminal unlinks each object once it has read it.
 
 use std::io;
-#[cfg(unix)]
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(unix)]
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// A fresh object name for this process.
-#[cfg(unix)]
 pub fn name() -> String {
     format!(
         "/mcli-{}-{}",
@@ -19,7 +16,6 @@ pub fn name() -> String {
     )
 }
 
-#[cfg(unix)]
 pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
     use rustix::{fs, shm};
     let fd = shm::open(
@@ -36,56 +32,17 @@ pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 fn copy_in(fd: std::os::fd::OwnedFd, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     std::fs::File::from(fd).write_all(bytes)
 }
 
-/// macOS has no write() to shared memory, only a mapping of it.
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-fn copy_in(fd: std::os::fd::OwnedFd, bytes: &[u8]) -> io::Result<()> {
-    use rustix::mm;
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    // SAFETY: a fresh mapping of our own new object, as long as `bytes`,
-    // written once and unmapped here.
-    unsafe {
-        let map = mm::mmap(
-            std::ptr::null_mut(),
-            bytes.len(),
-            mm::ProtFlags::READ | mm::ProtFlags::WRITE,
-            mm::MapFlags::SHARED,
-            &fd,
-            0,
-        )?;
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), map.cast::<u8>(), bytes.len());
-        mm::munmap(map, bytes.len())?;
-    }
-    Ok(())
-}
-
 /// Remove an object the terminal may not have taken; a missing one is fine.
-#[cfg(unix)]
 pub fn unlink(name: &str) {
     let _ = rustix::shm::unlink(name);
 }
 
-#[cfg(not(unix))]
-pub fn name() -> String {
-    String::new()
-}
-
-#[cfg(not(unix))]
-pub fn write(_name: &str, _bytes: &[u8]) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
-#[cfg(not(unix))]
-pub fn unlink(_name: &str) {}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     #[test]
     fn an_object_holds_its_bytes_until_unlinked() {

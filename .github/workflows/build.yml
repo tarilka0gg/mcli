@@ -64,56 +64,6 @@ jobs:
           path: release-assets/music-linux-aarch64
           if-no-files-found: error
 
-  build-windows-x64:
-    name: Windows (x86_64)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Run tests
-        run: cargo test --locked
-      - name: Build release binary
-        run: cargo build --release --locked
-      - name: Prepare artifact
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item target/release/term-player.exe release-assets/music.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: music-windows-x86_64
-          path: release-assets/music.exe
-
-  build-windows-x86:
-    name: Windows (x86)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: i686-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-      - name: Test and build with the x86 MSVC toolchain
-        shell: cmd
-        run: |
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
-          if not defined VS_DIR exit /b 1
-          call "%VS_DIR%\VC\Auxiliary\Build\vcvars32.bat" || exit /b 1
-          cargo test --locked --target i686-pc-windows-msvc || exit /b 1
-          cargo build --release --locked --target i686-pc-windows-msvc || exit /b 1
-          target\i686-pc-windows-msvc\release\term-player.exe --version || exit /b 1
-      - name: Prepare artifact
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item target/i686-pc-windows-msvc/release/term-player.exe release-assets/music-windows-x86.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: music-windows-x86
-          path: release-assets/music-windows-x86.exe
-          if-no-files-found: error
-
   build-spotify-helper:
     name: Spotify helper (${{ matrix.name }})
     strategy:
@@ -122,9 +72,6 @@ jobs:
           # not newer than the glibc the release archive asks for
           - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { name: linux-aarch64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-          - { name: windows-x86_64.exe, os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -146,7 +93,6 @@ jobs:
         run: |
           mkdir -p ../release-assets
           built=target/${{ matrix.target }}/release/mcli-spotify
-          [ -f "$built" ] || built="$built.exe"
           cp "$built" "../release-assets/mcli-spotify-${{ matrix.name }}"
       - uses: actions/upload-artifact@v4
         with:
@@ -160,41 +106,6 @@ jobs:
     uses: ./.github/workflows/arch-package.yml
     permissions:
       contents: read
-
-  build-macos:
-    name: macOS (Apple Silicon and Intel)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - name: Check installer script syntax
-        run: |
-          sh -n install.sh
-          sh -n scripts/build-macos.sh
-      - name: Run tests
-        run: cargo test --locked
-      - name: Build Apple Silicon binary
-        run: cargo build --release --locked --target aarch64-apple-darwin
-      - name: Build Intel binary
-        run: cargo build --release --locked --target x86_64-apple-darwin
-      - name: Prepare and verify artifacts
-        run: |
-          mkdir -p release-assets
-          cp target/aarch64-apple-darwin/release/term-player release-assets/music-macos-arm64
-          cp target/x86_64-apple-darwin/release/term-player release-assets/music-macos-x86_64
-          chmod +x release-assets/music-macos-arm64 release-assets/music-macos-x86_64
-          file release-assets/music-macos-arm64 release-assets/music-macos-x86_64
-          file -b release-assets/music-macos-arm64 | grep -Eq '^Mach-O 64-bit executable arm64([[:space:]]|$)'
-          file -b release-assets/music-macos-x86_64 | grep -Eq '^Mach-O 64-bit executable x86_64([[:space:]]|$)'
-          "release-assets/music-macos-$(uname -m)" --version | grep -E '^music-cli '
-      - uses: actions/upload-artifact@v4
-        with:
-          name: music-macos
-          path: release-assets/music-macos-*
-          if-no-files-found: error
 
   build-android:
     name: Android APK
@@ -256,7 +167,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux-x64, build-linux-arm64, build-windows-x64, build-windows-x86, build-spotify-helper, build-arch, build-macos, build-android]
+    needs: [build-linux-x64, build-linux-arm64, build-spotify-helper, build-arch, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -265,7 +176,7 @@ jobs:
           merge-multiple: true
       - name: Generate release checksums
         working-directory: artifacts
-        run: sha256sum music.exe music-windows-x86.exe music-linux-x86_64 music-linux-aarch64 music-macos-arm64 music-macos-x86_64 music-cli-android.apk mcli-spotify-* music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
+        run: sha256sum music-linux-x86_64 music-linux-aarch64 music-cli-android.apk mcli-spotify-* music-cli-*-x86_64.pkg.tar.zst > SHA256SUMS
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -273,10 +184,6 @@ jobs:
           files: |
             artifacts/music-linux-x86_64
             artifacts/music-linux-aarch64
-            artifacts/music.exe
-            artifacts/music-windows-x86.exe
-            artifacts/music-macos-arm64
-            artifacts/music-macos-x86_64
             artifacts/music-cli-android.apk
             artifacts/mcli-spotify-*
             artifacts/music-cli-*-x86_64.pkg.tar.zst

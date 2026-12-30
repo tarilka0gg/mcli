@@ -1,19 +1,15 @@
 pub mod decode;
-#[cfg(windows)]
-pub mod exclusive;
 pub mod shared;
 
 use crate::core::queue::QueueTransition;
 use crate::core::stream::http_source::HttpAudioError;
 pub mod eq;
 use crate::core::types::{
-    AnalysisConsumer, AudioCommand, AudioEvent, OutputFormatInfo, OutputMode, Playable,
+    AnalysisConsumer, AudioCommand, AudioEvent, OutputFormatInfo, Playable,
     PlaybackSnapshot, TrackId, TrackSource, TransportState,
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use decode::{DecodeStep, TrackDecoder};
-#[cfg(windows)]
-use exclusive::ExclusiveOutput;
 use ringbuf::HeapRb;
 use ringbuf::traits::{Observer, Producer, Split};
 use shared::{OutputSharedState, SharedOutput, TransitionStatus};
@@ -52,8 +48,6 @@ impl Default for PcmBlock {
 
 enum ActiveOutput {
     Shared(SharedOutput),
-    #[cfg(windows)]
-    Exclusive(ExclusiveOutput),
     #[cfg(test)]
     Simulated(OutputFormatInfo, Option<Receiver<String>>),
 }
@@ -62,8 +56,6 @@ impl ActiveOutput {
     fn info(&self) -> &OutputFormatInfo {
         match self {
             Self::Shared(s) => s.info(),
-            #[cfg(windows)]
-            Self::Exclusive(e) => e.info(),
             #[cfg(test)]
             Self::Simulated(info, _) => info,
         }
@@ -72,8 +64,6 @@ impl ActiveOutput {
     fn set_running(&self, running: bool) {
         match self {
             Self::Shared(output) => output.set_running(running),
-            #[cfg(windows)]
-            Self::Exclusive(_) => {}
             #[cfg(test)]
             Self::Simulated(..) => {}
         }
@@ -83,8 +73,6 @@ impl ActiveOutput {
     fn is_running(&self) -> bool {
         match self {
             Self::Shared(output) => output.is_running(),
-            #[cfg(windows)]
-            Self::Exclusive(_) => true,
             #[cfg(test)]
             Self::Simulated(..) => true,
         }
@@ -93,8 +81,6 @@ impl ActiveOutput {
     fn take_failure(&self) -> Option<String> {
         match self {
             Self::Shared(output) => output.take_failure(),
-            #[cfg(windows)]
-            Self::Exclusive(output) => output.take_failure(),
             #[cfg(test)]
             Self::Simulated(_, errors) => errors.as_ref()?.try_recv().ok(),
         }
@@ -121,7 +107,6 @@ impl AudioEngine {
     pub fn start(
         initial_volume: f32,
         initial_device: Option<String>,
-        initial_mode: OutputMode,
     ) -> Result<(Self, AnalysisConsumer, u32), String> {
         let (cmd_tx, cmd_rx) = bounded::<AudioCommand>(64);
         let (evt_tx, evt_rx) = bounded::<AudioEvent>(128);
@@ -130,20 +115,10 @@ impl AudioEngine {
         let snapshot_meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
         let mut fallback_msg = None;
 
-        let mut try_output = |device: Option<&str>| {
-            open_output(device, initial_mode, &shared_state).or_else(|error| {
-                if initial_mode == OutputMode::Shared {
-                    return Err(error);
-                }
-                let opened = open_output(device, OutputMode::Shared, &shared_state)?;
-                fallback_msg = Some(format!("Exclusive unavailable ({error}) → Shared"));
-                Ok(opened)
-            })
-        };
-        let opened = match try_output(initial_device.as_deref()) {
+        let opened = match open_output(initial_device.as_deref(), &shared_state) {
             Ok(opened) => opened,
             Err(error) if initial_device.is_some() => {
-                let opened = try_output(None)?;
+                let opened = open_output(None, &shared_state)?;
                 fallback_msg = Some(format!("{error} · system output selected"));
                 opened
             }
@@ -220,7 +195,6 @@ impl AudioEngine {
             device_name: "Test".into(),
             sample_rate: 48_000,
             channels: 1,
-            mode: OutputMode::Shared,
         };
         let shared = shared_state.clone();
         let meta = snapshot_meta.clone();
@@ -232,7 +206,7 @@ impl AudioEngine {
                 ActiveOutput::Simulated(format, None),
                 shared,
                 meta,
-                |_, _, _| Err("Test output".into()),
+                |_, _| Err("Test output".into()),
             );
         });
         let shared = shared_state.clone();
@@ -335,23 +309,15 @@ struct OpenedOutput {
 
 fn open_output(
     device_name: Option<&str>,
-    mode: OutputMode,
     shared: &Arc<OutputSharedState>,
 ) -> Result<OpenedOutput, String> {
-    allocate_output(|consumer, analysis_producer| match mode {
-        #[cfg(windows)]
-        OutputMode::Exclusive => Ok(ActiveOutput::Exclusive(ExclusiveOutput::open_by_name(
+    allocate_output(|consumer, analysis_producer| {
+        Ok(ActiveOutput::Shared(SharedOutput::open_by_name(
             device_name,
             consumer,
             analysis_producer,
             shared.clone(),
-        )?)),
-        _ => Ok(ActiveOutput::Shared(SharedOutput::open_by_name(
-            device_name,
-            consumer,
-            analysis_producer,
-            shared.clone(),
-        )?)),
+        )?))
     })
 }
 
@@ -394,7 +360,6 @@ fn run_control_loop(
     meta: Arc<std::sync::Mutex<SnapshotMeta>>,
     open_output: impl Fn(
         Option<&str>,
-        OutputMode,
         &Arc<OutputSharedState>,
     ) -> Result<OpenedOutput, String>,
 ) {
@@ -568,56 +533,28 @@ fn run_control_loop(
                     }
                 }
                 command @ (AudioCommand::SetDevice { .. } | AudioCommand::RecoverOutput(_)) => {
-                    let (request_id, device_name, mode, reason) = match command {
+                    let (request_id, device_name, reason) = match command {
                         AudioCommand::SetDevice {
                             request_id,
                             device_name,
-                            mode,
-                        } => (Some(request_id), device_name, mode, None),
-                        AudioCommand::RecoverOutput(reason) => {
-                            (None, None, out_info.mode, Some(reason))
-                        }
+                        } => (Some(request_id), device_name, None),
+                        AudioCommand::RecoverOutput(reason) => (None, None, Some(reason)),
                         _ => unreachable!(),
                     };
                     let was_paused = shared.paused.swap(true, Ordering::AcqRel);
-                    let mut released = false;
-                    let mut opened = if reason.is_some() {
+                    let opened = if reason.is_some() {
                         drop(output.take());
-                        released = true;
                         if last_recovery.is_some_and(|last| last.elapsed() < Duration::from_secs(2))
                         {
                             Err("The audio output disconnected again".into())
                         } else {
                             last_recovery = Some(Instant::now());
-                            open_output(None, mode, &shared).or_else(|error| {
-                                if mode == OutputMode::Shared {
-                                    Err(error)
-                                } else {
-                                    open_output(None, OutputMode::Shared, &shared)
-                                }
-                            })
+                            open_output(None, &shared)
                         }
                     } else {
-                        open_output(device_name.as_deref(), mode, &shared)
+                        open_output(device_name.as_deref(), &shared)
                     };
-                    let mut resume_ms = shared.position_ms.load(Ordering::Acquire);
-
-                    // Exclusive WASAPI can require the current client to release the endpoint.
-                    // Try opening alongside it first, so an unavailable endpoint usually leaves
-                    // the old stream and its buffered PCM intact.
-                    if cfg!(windows)
-                        && opened.is_err()
-                        && output.is_some()
-                        && (mode == OutputMode::Exclusive || out_info.mode == OutputMode::Exclusive)
-                        && device_name
-                            .as_ref()
-                            .is_none_or(|name| *name == out_info.device_name)
-                    {
-                        drop(output.take());
-                        resume_ms = shared.position_ms.load(Ordering::Acquire);
-                        opened = open_output(device_name.as_deref(), mode, &shared);
-                        released = true;
-                    }
+                    let resume_ms = shared.position_ms.load(Ordering::Acquire);
 
                     let playing_track = current_playable.as_ref().filter(|_| {
                         shared.ended_generation.load(Ordering::Acquire) != generation
@@ -712,46 +649,7 @@ fn run_control_loop(
                                 });
                             }
                         }
-                        Err(mut message) => {
-                            let mut analysis = None;
-                            if released && reason.is_none() {
-                                match open_output(
-                                    Some(&out_info.device_name),
-                                    out_info.mode,
-                                    &shared,
-                                ) {
-                                    Ok(restored) => {
-                                        out_info = restored.output.info().clone();
-                                        prod = restored.pcm;
-                                        output = Some(restored.output);
-                                        analysis = Some(restored.analysis);
-                                        end_queued = false;
-                                        primed = None;
-                                        pending_transition = None;
-                                        generation += 1;
-                                        shared
-                                            .active_generation
-                                            .store(generation, Ordering::Release);
-                                        if let Some(decoder) = current.as_mut()
-                                            && decoder.capabilities().seekable
-                                        {
-                                            match decoder.seek_ms(resume_ms) {
-                                                Ok(position) => shared
-                                                    .position_ms
-                                                    .store(position, Ordering::Release),
-                                                Err(error) => message.push_str(&format!(
-                                                    " · track position: {error}"
-                                                )),
-                                            }
-                                        }
-                                    }
-                                    Err(error) => {
-                                        message.push_str(&format!(
-                                            " · previous output unavailable: {error}"
-                                        ));
-                                    }
-                                }
-                            }
+                        Err(message) => {
                             let active = output.as_ref().map(|output| output.info().clone());
                             if let Ok(mut m) = meta.lock() {
                                 m.output_format = active.clone();
@@ -772,7 +670,7 @@ fn run_control_loop(
                                 let _ = evt_tx.send(AudioEvent::DeviceFailed {
                                     request_id,
                                     active,
-                                    analysis,
+                                    analysis: None,
                                     message,
                                 });
                             } else if let Some(reason) = reason {
@@ -1058,7 +956,6 @@ mod tests {
 
     fn simulated_output(
         device: Option<&str>,
-        mode: OutputMode,
         _shared: &Arc<OutputSharedState>,
     ) -> Result<OpenedOutput, String> {
         let (device_name, sample_rate) = match device {
@@ -1077,7 +974,6 @@ mod tests {
                     device_name: device_name.into(),
                     sample_rate,
                     channels: 2,
-                    mode,
                 },
                 None,
             ))
@@ -1102,7 +998,7 @@ mod tests {
         let (evt_tx, evt_rx) = bounded(8);
         let shared = Arc::new(OutputSharedState::new(0.8));
         let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
-        let initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
+        let initial = simulated_output(None, &shared).unwrap();
         let initial_band = strongest_band(&mut AudioAnalyzer::new(initial.analysis, 48_000));
 
         let worker = std::thread::spawn(move || {
@@ -1120,7 +1016,6 @@ mod tests {
             .send(AudioCommand::SetDevice {
                 request_id: 17,
                 device_name: Some("USB DAC".into()),
-                mode: OutputMode::Exclusive,
             })
             .unwrap();
         let AudioEvent::DeviceConfirmed {
@@ -1133,7 +1028,6 @@ mod tests {
         };
         assert_eq!(request_id, 17);
         assert_eq!(format.device_name, "USB DAC");
-        assert_eq!(format.mode, OutputMode::Exclusive);
         assert_eq!(format.sample_rate, 96_000);
         let new_band = strongest_band(&mut AudioAnalyzer::new(analysis, format.sample_rate));
         assert!(
@@ -1145,8 +1039,7 @@ mod tests {
             .send(AudioCommand::SetDevice {
                 request_id: 18,
                 device_name: Some("missing".into()),
-                mode: OutputMode::Shared,
-            })
+                })
             .unwrap();
         let AudioEvent::DeviceFailed {
             request_id,
@@ -1159,63 +1052,9 @@ mod tests {
         };
         assert_eq!(request_id, 18);
         assert_eq!(active.device_name, format.device_name);
-        assert_eq!(active.mode, format.mode);
         assert_eq!(active.sample_rate, format.sample_rate);
         assert!(message.contains("no such device"));
 
-        cmd_tx.send(AudioCommand::Shutdown).unwrap();
-        worker.join().unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn exclusive_failure_on_current_endpoint_restores_previous_output_and_fft() {
-        let (cmd_tx, cmd_rx) = bounded(8);
-        let (evt_tx, evt_rx) = bounded(8);
-        let shared = Arc::new(OutputSharedState::new(0.8));
-        let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
-        let initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
-        let initial_format = initial.output.info().clone();
-        let worker = std::thread::spawn(move || {
-            run_control_loop(
-                cmd_rx,
-                evt_tx,
-                initial.pcm,
-                initial.output,
-                shared,
-                meta,
-                |device, mode, shared| {
-                    assert_eq!(device, Some("Default"));
-                    if mode == OutputMode::Exclusive {
-                        Err("Exclusive unavailable".into())
-                    } else {
-                        simulated_output(None, mode, shared)
-                    }
-                },
-            );
-        });
-        cmd_tx
-            .send(AudioCommand::SetDevice {
-                request_id: 31,
-                device_name: Some("Default".into()),
-                mode: OutputMode::Exclusive,
-            })
-            .unwrap();
-        let AudioEvent::DeviceFailed {
-            request_id,
-            active: Some(active),
-            analysis: Some(analysis),
-            message,
-        } = evt_rx.recv_timeout(Duration::from_secs(2)).unwrap()
-        else {
-            panic!("expected confirmation of the restored stream in the failure event")
-        };
-        assert_eq!(request_id, 31);
-        assert_eq!(active.device_name, initial_format.device_name);
-        assert_eq!(active.mode, initial_format.mode);
-        assert_eq!(active.sample_rate, initial_format.sample_rate);
-        assert!(message.contains("Exclusive unavailable"));
-        strongest_band(&mut AudioAnalyzer::new(analysis, active.sample_rate));
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
     }
@@ -1255,7 +1094,7 @@ mod tests {
             let shared = Arc::new(OutputSharedState::new(1.0));
             let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
             let mut initial =
-                simulated_output(Some("USB DAC"), OutputMode::Shared, &shared).unwrap();
+                simulated_output(Some("USB DAC"), &shared).unwrap();
             let ActiveOutput::Simulated(_, errors) = &mut initial.output else {
                 unreachable!()
             };
@@ -1271,11 +1110,11 @@ mod tests {
                         initial.output,
                         shared,
                         meta,
-                        |device, mode, shared| {
+                        |device, shared| {
                             if device.is_none() && !default_available {
                                 return Err("no system output".into());
                             }
-                            simulated_output(device, mode, shared)
+                            simulated_output(device, shared)
                         },
                     );
                 }
@@ -1344,8 +1183,7 @@ mod tests {
                     .send(AudioCommand::SetDevice {
                         request_id: 10,
                         device_name: Some("USB DAC".into()),
-                        mode: OutputMode::Shared,
-                    })
+                                })
                     .unwrap();
                 wait(|event| matches!(event, AudioEvent::DeviceConfirmed { request_id: 10, .. }));
                 assert_eq!(meta.lock().unwrap().state, TransportState::Paused);
@@ -1373,7 +1211,7 @@ mod tests {
         let shared = Arc::new(OutputSharedState::new(0.0));
         let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
         let present = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
+        let mut initial = simulated_output(None, &shared).unwrap();
         let ActiveOutput::Simulated(_, errors) = &mut initial.output else {
             unreachable!()
         };
@@ -1388,11 +1226,11 @@ mod tests {
                     initial.output,
                     shared,
                     meta,
-                    move |device, mode, shared| {
+                    move |device, shared| {
                         if !present.load(Ordering::Acquire) {
                             return Err("no system output".into());
                         }
-                        simulated_output(device, mode, shared)
+                        simulated_output(device, shared)
                     },
                 );
             }
@@ -1435,7 +1273,7 @@ mod tests {
         let (evt_tx, evt_rx) = bounded(16);
         let shared = Arc::new(OutputSharedState::new(0.0));
         let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
-        let initial = simulated_output(None, OutputMode::Shared, &shared).unwrap();
+        let initial = simulated_output(None, &shared).unwrap();
         let worker = std::thread::spawn({
             let (shared, meta) = (shared.clone(), meta.clone());
             move || {
@@ -1544,8 +1382,7 @@ mod tests {
                 device_name: "New output".into(),
                 sample_rate: 48_000,
                 channels: 1,
-                mode: OutputMode::Shared,
-            };
+                };
             let (mut decoder, position) = reconnect_track(&playable, &format, 1500).unwrap();
             assert_eq!(decoder.capabilities().seekable, seekable);
             assert_eq!(position, if seekable { 1500 } else { 0 });

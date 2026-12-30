@@ -25,7 +25,7 @@ use crate::core::library::{LibraryEvent, index::deduplicate_roots};
 use crate::core::lyrics::{LyricsLoaded, LyricsRequest, LyricsState, spawn_lyrics_worker};
 use crate::core::queue::QueueState;
 use crate::core::types::{
-    AudioCommand, AudioEvent, OutputMode, PlaybackSnapshot, PlayerView, RequestId, SortDir,
+    AudioCommand, AudioEvent, PlaybackSnapshot, PlayerView, RequestId, SortDir,
     SortField, SourceTab, TrackId, TrackMeta, TrackSource, TransportState,
 };
 use crate::core::{audio::eq::EqSettings, discord_rpc::DiscordPresence};
@@ -42,9 +42,6 @@ use std::time::Instant;
 pub struct PendingDevice {
     request_id: RequestId,
     pub device: Option<String>,
-    pub mode_only: bool,
-    #[cfg(windows)]
-    pub mode: OutputMode,
 }
 
 #[cfg(test)]
@@ -142,8 +139,6 @@ pub struct App {
     media_seek_serial: u64,
     /// The search whose first song is to be played.
     play_found: Option<RequestId>,
-    #[cfg(windows)]
-    pub tray_toggle_requested: bool,
     pub hitboxes: HitboxRegistry,
     pub should_quit: bool,
 
@@ -197,7 +192,6 @@ impl App {
         let (audio, analysis_cons, out_rate) = AudioEngine::start(
             config.volume,
             config.audio_device.clone(),
-            config.output_mode,
         )?;
         let mut app = Self::with_audio(config, audio, AudioAnalyzer::new(analysis_cons, out_rate));
         let _ = app
@@ -329,8 +323,6 @@ impl App {
             background_diagnostics: Vec::new(),
             media_seek_serial: 0,
             play_found: None,
-            #[cfg(windows)]
-            tray_toggle_requested: false,
             hitboxes: HitboxRegistry::default(),
             should_quit: false,
             next_req_id: 1,
@@ -527,8 +519,8 @@ impl App {
                     self.analyzer = AudioAnalyzer::new(analysis, format.sample_rate);
                     self.snapshot.output_format = Some(format.clone());
                     self.set_status(format!(
-                        "{reason} · system output: {} ({:?})",
-                        format.device_name, format.mode
+                        "{reason} · system output: {}",
+                        format.device_name
                     ));
                     self.refresh_prime_after_output_change();
                 }
@@ -1146,8 +1138,7 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
-        // Windows keeps what the first thread that asks has made, and the thread
-        // of a test does not live on: the next one crashes
+        // a test does not depend on the devices of its computer
         if !cfg!(test) {
             self.audio_devices = list_output_devices();
         }
@@ -1173,33 +1164,6 @@ impl App {
     }
 
     pub fn apply_selected_device(&mut self, device: Option<String>) {
-        let mode = self
-            .snapshot
-            .output_format
-            .as_ref()
-            .map_or(self.config.output_mode, |out| out.mode);
-        self.request_device(device, mode, false);
-    }
-
-    #[cfg(windows)]
-    pub fn toggle_output_mode(&mut self) {
-        let mode = match self
-            .snapshot
-            .output_format
-            .as_ref()
-            .map_or(self.config.output_mode, |out| out.mode)
-        {
-            OutputMode::Shared => OutputMode::Exclusive,
-            OutputMode::Exclusive => OutputMode::Shared,
-        };
-        self.request_device(
-            self.active_device_selection().map(str::to_owned),
-            mode,
-            true,
-        );
-    }
-
-    fn request_device(&mut self, device: Option<String>, mode: OutputMode, mode_only: bool) {
         if self.pending_device.is_some() {
             self.set_status("Wait for the audio output change to finish");
             return;
@@ -1208,7 +1172,6 @@ impl App {
         if let Err(error) = self.audio.cmd_tx.try_send(AudioCommand::SetDevice {
             request_id,
             device_name: device.clone(),
-            mode,
         }) {
             self.set_status(format!("Could not request an audio output change: {error}"));
             return;
@@ -1216,9 +1179,6 @@ impl App {
         self.pending_device = Some(PendingDevice {
             request_id,
             device,
-            mode_only,
-            #[cfg(windows)]
-            mode,
         });
         self.set_status("Switching audio output…");
     }
@@ -1253,11 +1213,10 @@ impl App {
         } else if let Some(format) = format {
             // None continues to follow the system default on the next launch.
             self.config.audio_device = pending.device.map(|_| format.device_name.clone());
-            self.config.output_mode = format.mode;
             self.persist_config();
             self.set_status(format!(
-                "Output: {} · {:?} · {} Hz",
-                format.device_name, format.mode, format.sample_rate
+                "Output: {} · {} Hz",
+                format.device_name, format.sample_rate
             ));
             self.refresh_prime_after_output_change();
         }
@@ -1405,12 +1364,11 @@ mod tests {
         }
     }
 
-    fn output(name: &str, sample_rate: u32, mode: OutputMode) -> OutputFormatInfo {
+    fn output(name: &str, sample_rate: u32) -> OutputFormatInfo {
         OutputFormatInfo {
             device_name: name.into(),
             sample_rate,
             channels: 2,
-            mode,
         }
     }
 
@@ -1488,7 +1446,7 @@ mod tests {
         };
         assert_eq!(file.read(), config);
 
-        let actual = output("Opened", 96_000, OutputMode::Exclusive);
+        let actual = output("Opened", 96_000);
         events
             .send(AudioEvent::DeviceConfirmed {
                 request_id: request_id + 1,
@@ -1515,7 +1473,6 @@ mod tests {
             AudioAnalyzer::new(analysis_tone(actual.sample_rate), actual.sample_rate);
         assert_eq!(app.analyzer.frame().bands, expected.update(0.1, true).bands);
         assert_eq!(file.read().audio_device.as_deref(), Some("Opened"));
-        assert_eq!(file.read().output_mode, OutputMode::Exclusive);
         assert_eq!(
             app.snapshot.output_format.as_ref().unwrap().sample_rate,
             96_000
@@ -1528,12 +1485,11 @@ mod tests {
         let confirmed = file.read();
         app.apply_selected_device(Some("Failed".into()));
         let AudioCommand::SetDevice {
-            request_id, mode, ..
+            request_id, ..
         } = commands.try_recv().unwrap()
         else {
             panic!("expected SetDevice")
         };
-        assert_eq!(mode, OutputMode::Exclusive);
         events
             .send(AudioEvent::DeviceFailed {
                 request_id,
@@ -1548,7 +1504,6 @@ mod tests {
         assert_eq!(app.config, confirmed);
         let active = app.snapshot.output_format.as_ref().unwrap();
         assert_eq!(active.device_name, "Opened");
-        assert_eq!(active.mode, OutputMode::Exclusive);
         assert!(app.status_msg.as_ref().unwrap().0.contains("device busy"));
     }
 
@@ -1569,7 +1524,7 @@ mod tests {
         events
             .send(AudioEvent::DeviceConfirmed {
                 request_id,
-                format: output("Current default", 48_000, OutputMode::Shared),
+                format: output("Current default", 48_000),
                 analysis: analysis_tone(48_000),
             })
             .unwrap();

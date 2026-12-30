@@ -2,10 +2,10 @@ use crate::app::local::LocalView;
 use crate::core::AtomicU64;
 use crate::core::audio::eq::EqSettings;
 use crate::core::library::{
-    AudioProbe, dir_contains_audio, is_supported_audio, real_directory, regular_file,
+    AudioProbe, dir_contains_audio, is_supported_audio,
 };
 use crate::core::types::{
-    CoverMode, GlyphPalette, IconSet, OutputMode, PlayerView, RepeatMode, SortDir, SortField,
+    CoverMode, GlyphPalette, IconSet, PlayerView, RepeatMode, SortDir, SortField,
     SourceTab, SpotifyPlayer, VisualizerMode, ZenLayout,
 };
 use serde::de::DeserializeOwned;
@@ -57,7 +57,6 @@ pub struct AppConfig {
     /// Mini ASCII cover this many times finer than the terminal grid (`z`).
     pub art_scale: f32,
     pub audio_device: Option<String>,
-    pub output_mode: OutputMode,
     pub equalizer: EqSettings,
     pub discord_rpc_enabled: bool,
     pub discord_rpc_client_id: String,
@@ -65,11 +64,6 @@ pub struct AppConfig {
     pub auto_save_played: bool,
     /// Play songs SoundCloud keeps to its own apps from YouTube.
     pub locked_from_youtube: bool,
-    pub global_hotkeys_enabled: bool,
-    pub hotkey_play_pause: String,
-    pub hotkey_next: String,
-    pub hotkey_previous: String,
-    pub tray_enabled: bool,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -124,17 +118,11 @@ impl<'de> Deserialize<'de> for AppConfig {
             transition_particles,
             art_scale,
             audio_device,
-            output_mode,
             equalizer,
             discord_rpc_enabled,
             discord_rpc_client_id,
             auto_save_played,
             locked_from_youtube,
-            global_hotkeys_enabled,
-            hotkey_play_pause,
-            hotkey_next,
-            hotkey_previous,
-            tray_enabled,
         );
         if let Some(serde_json::Value::Array(mut views)) = fields.remove("tab_views") {
             // Older releases stored more tabs; keep Local and SoundCloud
@@ -188,17 +176,11 @@ impl Default for AppConfig {
             transition_particles: true,
             art_scale: 1.0,
             audio_device: None,
-            output_mode: OutputMode::Shared,
             equalizer: EqSettings::default(),
             discord_rpc_enabled: false,
             discord_rpc_client_id: String::new(),
             auto_save_played: true,
             locked_from_youtube: true,
-            global_hotkeys_enabled: true,
-            hotkey_play_pause: "Ctrl+Alt+Space".into(),
-            hotkey_next: "Ctrl+Alt+Right".into(),
-            hotkey_previous: "Ctrl+Alt+Left".into(),
-            tray_enabled: true,
             extra: BTreeMap::new(),
         }
     }
@@ -222,14 +204,7 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 fn resolve_app_data_dir() -> PathBuf {
-    #[cfg(windows)]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-        && local.is_absolute()
-    {
-        return local.join("term-player");
-    }
 
-    #[cfg(not(windows))]
     if let Some(path) = unix_config_dir(
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
@@ -243,7 +218,6 @@ fn resolve_app_data_dir() -> PathBuf {
         .join(".term-player")
 }
 
-#[cfg(any(not(windows), test))]
 fn unix_config_dir(
     xdg: Option<PathBuf>,
     home: Option<PathBuf>,
@@ -384,13 +358,8 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
             dirty = true;
         }
     }
-    let current_output = (&current.audio_device, current.output_mode);
-    let previous_output = (&previous.audio_device, previous.output_mode);
-    if previous_output != current_output
-        && (&saved.audio_device, saved.output_mode) != current_output
-    {
+    if previous.audio_device != current.audio_device && saved.audio_device != current.audio_device {
         saved.audio_device.clone_from(&current.audio_device);
-        saved.output_mode = current.output_mode;
         dirty = true;
     }
     dirty
@@ -429,12 +398,9 @@ pub fn resolve_startup_library(cli_paths: &[PathBuf], cfg: &AppConfig) -> Startu
     )
 }
 
-/// The user's Music folder: XDG_MUSIC_DIR from user-dirs.dirs, else ~/Music
-/// (%USERPROFILE%\Music on Windows). Only returned if it exists.
+/// The user's Music folder: XDG_MUSIC_DIR from user-dirs.dirs, else ~/Music.
+/// Only returned if it exists.
 pub fn default_music_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let candidate = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Music"));
-    #[cfg(not(windows))]
     let candidate = {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
         let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -450,7 +416,6 @@ pub fn default_music_dir() -> Option<PathBuf> {
 }
 
 /// Parses `XDG_MUSIC_DIR="$HOME/Music"` from a user-dirs.dirs file.
-#[cfg(not(windows))]
 fn xdg_music_dir(text: &str, home: &Path) -> Option<PathBuf> {
     let value = text
         .lines()
@@ -552,13 +517,7 @@ pub fn normalize_roots(paths: &[impl AsRef<Path>]) -> Result<Vec<PathBuf>, Strin
 fn identify_path(path: &Path) -> io::Result<(PathBuf, PathBuf)> {
     let absolute = std::path::absolute(path)?;
     let identity = absolute.canonicalize()?;
-    // Keep ordinary Windows paths compatible with profiles and cache keys from v0.2.1.
-    let path = if cfg!(windows) && (real_directory(&absolute) || regular_file(&absolute)) {
-        absolute
-    } else {
-        identity.clone()
-    };
-    Ok((path, identity))
+    Ok((identity.clone(), identity))
 }
 
 pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
@@ -572,14 +531,6 @@ pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
     {
         out.push((format!("current folder ({})", cwd.display()), cwd));
     }
-    #[cfg(windows)]
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        let music = PathBuf::from(profile).join("Music");
-        if music.is_dir() && !out.iter().any(|(_, p)| p == &music) {
-            out.push((format!("Music ({})", music.display()), music));
-        }
-    }
-    #[cfg(not(windows))]
     {
         if let Ok(xdg_music) = std::env::var("XDG_MUSIC_DIR")
             && !xdg_music.is_empty()
@@ -604,7 +555,6 @@ pub fn suggested_music_folders() -> Vec<(String, PathBuf)> {
 }
 
 pub fn expand_user_path(raw: &str) -> PathBuf {
-    #[cfg(not(windows))]
     if let Some(rest) = raw.strip_prefix("~/")
         && let Ok(home) = std::env::var("HOME")
     {
@@ -637,7 +587,6 @@ pub fn atomic_write_with_mode(path: &Path, bytes: &[u8], _mode: u32) -> io::Resu
         let tmp = parent.join(format!(".term-player-{}-{serial}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(_mode);
@@ -650,7 +599,7 @@ pub fn atomic_write_with_mode(path: &Path, bytes: &[u8], _mode: u32) -> io::Resu
     };
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    // Same-directory rename replaces the target on both Unix and Windows.
+    // Same-directory rename replaces the target.
     let result = written.and_then(|()| fs::rename(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -689,11 +638,7 @@ mod tests {
     }
 
     fn expected_path(path: &Path) -> PathBuf {
-        if cfg!(windows) {
-            std::path::absolute(path).unwrap()
-        } else {
-            path.canonicalize().unwrap()
-        }
+        path.canonicalize().unwrap()
     }
 
     #[test]
@@ -821,7 +766,6 @@ mod tests {
         ));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn music_folder_is_read_from_user_dirs() {
         let home = Path::new("/home/someone");
@@ -1072,19 +1016,17 @@ mod phase_two_tests {
     }
 
     #[test]
-    fn concurrent_config_merge_preserves_a_confirmed_output_as_a_pair() {
+    fn concurrent_config_merge_preserves_a_confirmed_output() {
         let previous = AppConfig {
             audio_device: Some("Previous".into()),
             ..AppConfig::default()
         };
         let mut saved = previous.clone();
-        saved.output_mode = OutputMode::Exclusive;
         saved.volume = 0.6;
         let mut current = previous.clone();
         current.audio_device = Some("New".into());
         assert!(merge_config_changes(&mut saved, &previous, &current));
         assert_eq!(saved.audio_device.as_deref(), Some("New"));
-        assert_eq!(saved.output_mode, OutputMode::Shared);
         assert_eq!(saved.volume, 0.6);
     }
 

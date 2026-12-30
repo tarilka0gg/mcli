@@ -1,7 +1,6 @@
 use crate::app::App;
 use crate::core::audio::eq::{BAND_LABELS, EqPreset};
 use crate::core::discord_rpc::valid_client_id;
-use crate::core::media_controls::hotkey::HotkeyAction;
 use crate::core::types::IconSet;
 use crate::ui::hitboxes::{HitAction, HitLayer};
 use crate::ui::text_input::TextField;
@@ -17,8 +16,6 @@ pub enum SettingsAction {
     Close,
     LibraryFolder,
     Device(Option<String>),
-    #[cfg(windows)]
-    OutputMode,
     AutoSave,
     LockedFromYouTube,
     YouTubeAccount,
@@ -30,18 +27,12 @@ pub enum SettingsAction {
     CoverMode,
     GlyphMode,
     Icons,
-    GlobalHotkeys,
-    Hotkey(HotkeyAction),
     EqToggle,
     EqPreset,
     EqBand(usize),
     EqReset,
     DiscordToggle,
     DiscordClientId,
-    #[cfg(windows)]
-    TrayEnabled,
-    #[cfg(windows)]
-    TrayVisibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +129,6 @@ pub struct SettingsState {
 }
 
 pub struct SettingsEdit {
-    action: SettingsAction,
     pub input: TextField,
     error: Option<String>,
 }
@@ -242,27 +232,11 @@ fn rows(app: &App) -> Vec<Row> {
         row.pending = app
             .pending_device
             .as_ref()
-            .is_some_and(|request| request.device == device && !request.mode_only);
+            .is_some_and(|request| request.device == device);
         row.active = actual.is_some_and(|out| match &device {
             Some(name) => *name == out.device_name,
             None => using_default,
         });
-        rows.push(row);
-    }
-
-    #[cfg(windows)]
-    {
-        let mode = actual.map_or(app.config.output_mode, |out| out.mode);
-        let switching = app
-            .pending_device
-            .as_ref()
-            .filter(|request| request.mode_only);
-        let label = switching.map_or_else(
-            || format!("WASAPI {mode:?} [M]"),
-            |request| format!("WASAPI {mode:?} → {:?} [M]", request.mode),
-        );
-        let mut row = Row::action(SettingsAction::OutputMode, label);
-        row.pending = switching.is_some();
         rows.push(row);
     }
 
@@ -354,46 +328,8 @@ fn rows(app: &App) -> Vec<Row> {
     #[cfg(target_os = "linux")]
     rows.push(Row::info(
         "mpris",
-        "On Linux, media keys are bound by the system (MPRIS)",
+        "Media keys are bound by the system (MPRIS)",
     ));
-    if cfg!(target_os = "macos") {
-        rows.push(Row::info(
-            "terminal_media_keys",
-            "Media keys work in terminals that pass them to the player",
-        ));
-    } else {
-        let hotkey_label = if cfg!(windows) {
-            "Global hotkeys"
-        } else {
-            "Global hotkeys (Windows)"
-        };
-        rows.push(Row::action(
-            SettingsAction::GlobalHotkeys,
-            format!(
-                "{hotkey_label} · {}",
-                enabled_label(app.config.global_hotkeys_enabled)
-            ),
-        ));
-        for action in HotkeyAction::ALL {
-            rows.push(Row::action(
-                SettingsAction::Hotkey(action),
-                format!("{} · {}", action.label(), action.field(&app.config)),
-            ));
-        }
-    }
-    #[cfg(windows)]
-    {
-        rows.push(Row::action(
-            SettingsAction::TrayEnabled,
-            format!("Tray icon · {}", enabled_label(app.config.tray_enabled)),
-        ));
-        if app.config.tray_enabled {
-            rows.push(Row::action(
-                SettingsAction::TrayVisibility,
-                "Minimize to tray [F8, classic console]",
-            ));
-        }
-    }
     for (index, message) in app.background_diagnostics.iter().enumerate() {
         rows.push(Row::new(RowId::BackgroundDiagnostic(index), message));
     }
@@ -472,8 +408,6 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         SettingsAction::Close => app.close_settings(),
         SettingsAction::LibraryFolder => app.open_folder_picker(),
         SettingsAction::Device(device) => app.apply_selected_device(device),
-        #[cfg(windows)]
-        SettingsAction::OutputMode => app.toggle_output_mode(),
         SettingsAction::AutoSave => app.toggle_auto_save(),
         SettingsAction::LockedFromYouTube => app.toggle_locked_from_youtube(),
         SettingsAction::YouTubeAccount => app.open_youtube_dialog(),
@@ -485,16 +419,11 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         SettingsAction::CoverMode => app.cycle_cover_mode(),
         SettingsAction::GlyphMode => app.cycle_glyph_palette(),
         SettingsAction::Icons => app.toggle_icon_set(),
-        SettingsAction::GlobalHotkeys => app.toggle_global_hotkeys(),
-        SettingsAction::Hotkey(_) | SettingsAction::DiscordClientId => {
+        SettingsAction::DiscordClientId => {
             let mut input = TextField::default();
-            match action {
-                SettingsAction::Hotkey(hotkey) => input.set(hotkey.field(&app.config)),
-                _ => input.set(&app.config.discord_rpc_client_id),
-            }
-            app.settings.focus = action.clone();
+            input.set(&app.config.discord_rpc_client_id);
+            app.settings.focus = action;
             app.settings.edit = Some(SettingsEdit {
-                action,
                 input,
                 error: None,
             });
@@ -515,10 +444,6 @@ pub fn activate(app: &mut App, action: SettingsAction) {
             app.apply_equalizer(eq);
         }
         SettingsAction::DiscordToggle => app.toggle_discord(),
-        #[cfg(windows)]
-        SettingsAction::TrayEnabled => app.toggle_tray(),
-        #[cfg(windows)]
-        SettingsAction::TrayVisibility => app.tray_toggle_requested = true,
     }
 }
 
@@ -540,16 +465,8 @@ pub fn handle_edit(app: &mut App, key: KeyEvent) {
     match crate::ui::keymap::command_key(key) {
         Some(KeyCode::Esc) => {}
         Some(KeyCode::Enter) => {
-            let result = match edit.action {
-                SettingsAction::Hotkey(action) => {
-                    app.set_global_hotkey(action, edit.input.as_str())
-                }
-                _ => app
-                    .set_discord_client_id(edit.input.as_str())
-                    .map_err(str::to_owned),
-            };
-            if let Err(error) = result {
-                edit.error = Some(error);
+            if let Err(error) = app.set_discord_client_id(edit.input.as_str()) {
+                edit.error = Some(error.to_owned());
                 app.settings.edit = Some(edit);
             }
         }
@@ -589,17 +506,10 @@ pub fn draw_settings_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     let viewport = block.inner(popup);
     if let Some(edit) = app.settings.edit.as_ref() {
         let (before, after) = edit.input.visible_parts(viewport.width);
-        let (title, hint) = match edit.action {
-            SettingsAction::Hotkey(action) => (action.label(), "Example: Ctrl+Alt+Space"),
-            _ => (
-                "Discord Application ID",
-                "ID from Discord Developer Portal · empty to reset",
-            ),
-        };
         let mut lines = vec![
-            title.to_owned(),
+            "Discord Application ID".to_owned(),
             format!("{before}▌{after}"),
-            format!("{hint} · Enter save · Esc cancel"),
+            "ID from Discord Developer Portal · empty to reset · Enter save · Esc cancel".to_owned(),
         ];
         if let Some(error) = &edit.error {
             lines.push(error.clone());
@@ -679,7 +589,7 @@ pub fn draw_settings_overlay(frame: &mut Frame, app: &mut App, area: Rect) {
 mod tests {
     use super::*;
     use crate::config::AppConfig;
-    use crate::core::types::{AudioCommand, OutputFormatInfo, OutputMode};
+    use crate::core::types::{AudioCommand, OutputFormatInfo};
     use crate::ui::{draw as draw_ui, input::handle_event};
     use crossterm::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -714,51 +624,6 @@ mod tests {
             .unwrap()
             .rect
             .as_position()
-    }
-
-    #[test]
-    fn background_settings_match_platform_media_controls() {
-        let (app, _commands, _events) = App::for_test(AppConfig::default());
-        let rows = rows(&app);
-        assert_eq!(
-            rows.iter()
-                .any(|row| row.id == RowId::Info("terminal_media_keys")),
-            cfg!(target_os = "macos")
-        );
-        assert_eq!(
-            rows.iter()
-                .any(|row| row.action_id() == Some(&SettingsAction::GlobalHotkeys)),
-            !cfg!(target_os = "macos")
-        );
-        assert_eq!(
-            rows.iter().any(|row| row.id == RowId::Info("mpris")),
-            cfg!(target_os = "linux")
-        );
-    }
-
-    #[test]
-    fn hotkey_editor_rejects_duplicates_and_saves_normalized_text() {
-        let (mut app, _commands, _events) = App::for_test(AppConfig::default());
-        app.show_settings = true;
-        let action = SettingsAction::Hotkey(HotkeyAction::Previous);
-        activate(&mut app, action.clone());
-        app.settings.edit.as_mut().unwrap().input.clear();
-        handle_event(&mut app, Event::Paste("alt + ctrl + right".into()));
-        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        let edit = app.settings.edit.as_mut().unwrap();
-        assert!(edit.error.is_some());
-        assert_eq!(app.config.hotkey_previous, "Ctrl+Alt+Left");
-        edit.input.clear();
-        handle_event(&mut app, Event::Paste("win+ctrl+f7".into()));
-        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        assert_eq!(app.config.hotkey_previous, "Ctrl+Super+F7");
-        assert!(app.settings.edit.is_none());
-        if rows(&app)
-            .iter()
-            .any(|row| row.action_id() == Some(&action))
-        {
-            assert_eq!(focused(&app), action);
-        }
     }
 
     #[test]
@@ -906,7 +771,6 @@ mod tests {
             device_name: "Active DAC".into(),
             sample_rate: 48_000,
             channels: 2,
-            mode: OutputMode::Shared,
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| draw_ui(frame, &mut app)).unwrap();
@@ -946,38 +810,6 @@ mod tests {
         assert_eq!(buffer.cell(hovered).unwrap().fg, Color::Yellow);
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn wasapi_hotkey_requests_the_new_mode_and_shows_it_as_pending() {
-        let mut config = AppConfig::default();
-        config.audio_device = Some("USB DAC".into());
-        let (mut app, commands, _events) = App::for_test(config);
-        app.show_settings = true;
-        app.snapshot.output_format = Some(OutputFormatInfo {
-            device_name: "USB DAC".into(),
-            sample_rate: 48_000,
-            channels: 2,
-            mode: OutputMode::Shared,
-        });
-        key(&mut app, KeyCode::Char('Ь'), KeyModifiers::SHIFT); // M
-        let AudioCommand::SetDevice {
-            device_name, mode, ..
-        } = commands.try_recv().unwrap()
-        else {
-            panic!("expected output mode request")
-        };
-        assert_eq!(device_name.as_deref(), Some("USB DAC"));
-        assert_eq!(mode, OutputMode::Exclusive);
-        assert_eq!(app.config.output_mode, OutputMode::Shared);
-        let rows = rows(&app);
-        let mode_row = rows
-            .iter()
-            .find(|row| row.action_id() == Some(&SettingsAction::OutputMode))
-            .unwrap();
-        assert!(mode_row.pending);
-        assert!(mode_row.text.contains("Shared → Exclusive"));
-    }
-
     #[test]
     fn enter_and_mouse_dispatch_the_same_device_action() {
         for via_mouse in [false, true] {
@@ -998,14 +830,12 @@ mod tests {
             let AudioCommand::SetDevice {
                 request_id,
                 device_name,
-                mode,
             } = commands.try_recv().unwrap()
             else {
                 panic!("expected device request")
             };
             assert_eq!(request_id, 1);
             assert_eq!(device_name.as_deref(), Some("USB DAC"));
-            assert_eq!(mode, OutputMode::Shared);
             assert_eq!(app.config.audio_device, None);
         }
     }

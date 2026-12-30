@@ -111,7 +111,6 @@ impl Drop for Fake {
 }
 
 fn set_writable(dir: &Path, writable: bool) {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = if writable { 0o700 } else { 0o500 };
@@ -253,7 +252,6 @@ fn a_clock_far_ahead_does_not_renew_on_every_request() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_renewal_that_cannot_be_saved_keeps_the_login_alive() {
     let fake = Fake::new(86_400);
     *fake.state.refresh.lock().unwrap() = "r0".into();

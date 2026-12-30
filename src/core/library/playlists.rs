@@ -119,13 +119,6 @@ fn entry_source(parent: &Path, text: &str) -> EntrySource {
     // Preserve filesystem resolution (including relative parent segments) for existing paths.
     if full != normalized && regular_file(&full) {
         let canonical = full.canonicalize().unwrap_or(full);
-        #[cfg(windows)]
-        if let Some(path) = canonical.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
-            && !path.starts_with("UNC\\")
-            && Path::new(path).is_absolute()
-        {
-            return EntrySource::Local(PathBuf::from(path));
-        }
         return EntrySource::Local(canonical);
     }
     // Retain the original path when it cannot be validated yet.

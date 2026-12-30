@@ -133,19 +133,11 @@ pub enum TransportState {
     Paused,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum OutputMode {
-    #[default]
-    Shared,
-    Exclusive,
-}
-
 #[derive(Debug, Clone)]
 pub struct OutputFormatInfo {
     pub device_name: String,
     pub sample_rate: u32,
     pub channels: u16,
-    pub mode: OutputMode,
 }
 
 #[derive(Debug, Clone)]
@@ -171,7 +163,6 @@ pub enum AudioCommand {
     SetDevice {
         request_id: RequestId,
         device_name: Option<String>,
-        mode: OutputMode,
     },
     RecoverOutput(String),
     Stop,

@@ -1,6 +1,5 @@
 use super::App;
-use crate::core::media_controls::hotkey::{HotkeyAction, validate_binding};
-use crate::core::media_controls::{Command, PlaybackStatus, Snapshot, WindowAction};
+use crate::core::media_controls::{Command, PlaybackStatus, Snapshot};
 use crate::core::types::{SourceTab, TransportState};
 
 impl App {
@@ -50,7 +49,7 @@ impl App {
         }
     }
 
-    pub fn media_command(&mut self, command: Command) -> Option<WindowAction> {
+    pub fn media_command(&mut self, command: Command) {
         match command {
             Command::Play => self.control_pause(Some(false)),
             Command::Pause => self.control_pause(Some(true)),
@@ -79,11 +78,8 @@ impl App {
             Command::SetVolume(percent) => self.set_volume(f32::from(percent) / 100.0),
             #[cfg(target_os = "linux")]
             Command::Search { query, play } => self.search_songs(&query, play),
-            Command::ToggleWindowVisibility => return Some(WindowAction::Toggle),
-            Command::ShowWindow => return Some(WindowAction::Show),
             Command::Quit => self.should_quit = true,
         }
-        None
     }
 
     pub fn record_background_diagnostic(&mut self, message: &str) {
@@ -96,23 +92,5 @@ impl App {
         }
         self.set_status(&message);
         self.background_diagnostics.push(message);
-    }
-
-    pub fn set_global_hotkey(&mut self, action: HotkeyAction, input: &str) -> Result<(), String> {
-        let hotkey = validate_binding(&self.config, action, input)?;
-        *action.field_mut(&mut self.config) = hotkey.to_string();
-        self.persist_config();
-        Ok(())
-    }
-
-    pub fn toggle_global_hotkeys(&mut self) {
-        self.config.global_hotkeys_enabled = !self.config.global_hotkeys_enabled;
-        self.persist_config();
-    }
-
-    #[cfg(windows)]
-    pub fn toggle_tray(&mut self) {
-        self.config.tray_enabled = !self.config.tray_enabled;
-        self.persist_config();
     }
 }

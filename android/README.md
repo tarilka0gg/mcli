@@ -27,7 +27,7 @@ cd android
 gradle testDebugUnitTest assembleRelease
 ```
 
-The installable file appears at `app/build/outputs/apk/release/app-release.apk`. To install it on a connected device, run `adb install app/build/outputs/apk/release/app-release.apk`. On Windows, use project and SDK paths without Cyrillic characters so AAPT2 can open all files.
+The installable file appears at `app/build/outputs/apk/release/app-release.apk`. To install it on a connected device, run `adb install app/build/outputs/apk/release/app-release.apk`.
 
 For a persistent signature, set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. If all four variables are missing, the build is signed with the debug key. To install a new version over an old one, both must be signed with the same key.
 

@@ -95,9 +95,8 @@ impl Root {
         self.0.send(Command::Quit);
     }
 
-    fn raise(&self) {
-        self.0.send(Command::ShowWindow);
-    }
+    /// `can_raise` is false: a terminal program has no window of its own.
+    fn raise(&self) {}
 
     #[zbus(property)]
     fn can_quit(&self) -> bool {

@@ -179,7 +179,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     let compatibility = compatibility || ui::appearance::auto_compatibility();
-    let _encoding = ui::appearance::ConsoleEncoding::utf8();
     enable_raw_mode()?;
     let mut session = TerminalSession::default();
     let mut stdout = io::stdout();
@@ -229,9 +228,6 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
     };
 
     let mut replay = replay.into_iter();
-    #[cfg(windows)]
-    let mut background = core::media_controls::Background::start();
-    #[cfg(not(windows))]
     let background = core::media_controls::Background::start();
 
     let mut last_tick = Instant::now();
@@ -248,26 +244,15 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             }
 
             app.tick(dt);
-            #[cfg(windows)]
-            background.configure(&app.config);
             for message in background.diagnostics.try_iter() {
                 app.record_background_diagnostic(&message);
             }
             // Bound the work on each frame even if another process floods the session bus.
             for command in background.commands.try_iter().take(64) {
-                if let Some(action) = app.media_command(command) {
-                    background.window(action);
-                }
+                app.media_command(command);
                 if app.should_quit {
                     return Ok(());
                 }
-            }
-            #[cfg(windows)]
-            if std::mem::take(&mut app.tray_toggle_requested)
-                && let Some(action) =
-                    app.media_command(core::media_controls::Command::ToggleWindowVisibility)
-            {
-                background.window(action);
             }
             background.publish(app.media_snapshot());
             terminal.draw(|f| ui::draw(f, &mut app))?;

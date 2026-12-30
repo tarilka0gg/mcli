@@ -84,12 +84,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    #[cfg(windows)]
-    if command_key(key) == Some(KeyCode::F(8)) {
-        app.tray_toggle_requested = true;
-        return;
-    }
-
     if app.lyrics_attachment.is_some() {
         super::lyrics_attachment::handle_key(app, key);
         return;
@@ -136,8 +130,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-
-
     if app.sc.auth_dialog.is_some() {
         handle_sc_auth_key(app, key);
         app.hitboxes.invalidate();
@@ -161,8 +153,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             let action = match code {
                 KeyCode::Esc | KeyCode::Char('o' | 'O' | 'q' | 'Q') => Some(SettingsAction::Close),
                 KeyCode::Char('c' | 'C') => Some(SettingsAction::LibraryFolder),
-                #[cfg(windows)]
-                KeyCode::Char('m' | 'M') => Some(SettingsAction::OutputMode),
                 KeyCode::Char('a' | 'A') => Some(SettingsAction::Icons),
                 KeyCode::Enter => Some(settings::focused(app)),
                 _ => None,
@@ -289,7 +279,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             _ => {}
         }
     }
-
 
     match code {
         KeyCode::Char('q') | KeyCode::Char('Q') => app.should_quit = true,

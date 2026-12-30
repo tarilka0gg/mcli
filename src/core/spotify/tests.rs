@@ -413,7 +413,6 @@ fn signing_in_goes_through_the_browser_and_is_kept_private() {
         ),
         ("a1", "r1")
     );
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(server.dir.join("spotify-session"))

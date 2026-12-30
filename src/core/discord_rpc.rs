@@ -332,101 +332,12 @@ fn decode_frame(input: &mut Vec<u8>) -> io::Result<Option<(u32, Vec<u8>)>> {
     Ok(Some((opcode, payload)))
 }
 
-#[cfg(windows)]
-type Pipe = std::fs::File;
-
-#[cfg(windows)]
-fn read_pipe(pipe: &mut Pipe, buffer: &mut [u8]) -> io::Result<usize> {
-    use std::ffi::c_void;
-    use std::os::windows::io::AsRawHandle;
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::core::BOOL;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn PeekNamedPipe(
-            handle: HANDLE,
-            buffer: *mut c_void,
-            size: u32,
-            read: *mut u32,
-            available: *mut u32,
-            left: *mut u32,
-        ) -> BOOL;
-    }
-
-    // Rust's File can return zero when a nonblocking pipe is temporarily empty.
-    // Probe first so an idle session and a disconnected peer are distinguishable.
-    let mut available = 0;
-    let result = unsafe {
-        PeekNamedPipe(
-            pipe.as_raw_handle(),
-            null_mut(),
-            0,
-            null_mut(),
-            &mut available,
-            null_mut(),
-        )
-    };
-    if result == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if available == 0 {
-        return Err(io::ErrorKind::WouldBlock.into());
-    }
-    let size = buffer.len().min(available as usize);
-    pipe.read(&mut buffer[..size])
-}
-
-#[cfg(windows)]
-fn connect_pipe() -> io::Result<Pipe> {
-    (0..10)
-        .find_map(|index| open_named_pipe(&format!(r"\\.\pipe\discord-ipc-{index}")).ok())
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
-}
-
-#[cfg(windows)]
-fn open_named_pipe(name: &str) -> io::Result<Pipe> {
-    use std::fs::OpenOptions;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::core::BOOL;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetNamedPipeHandleState(
-            handle: HANDLE,
-            mode: *const u32,
-            count: *const u32,
-            timeout: *const u32,
-        ) -> BOOL;
-    }
-    // PIPE_NOWAIT with byte reads keeps both reads and writes bounded.
-    const PIPE_NOWAIT: u32 = 1;
-    let pipe = OpenOptions::new().read(true).write(true).open(name)?;
-    let configured = unsafe {
-        SetNamedPipeHandleState(
-            pipe.as_raw_handle(),
-            &PIPE_NOWAIT,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if configured == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(pipe)
-}
-
-#[cfg(unix)]
 type Pipe = std::os::unix::net::UnixStream;
 
-#[cfg(unix)]
 fn read_pipe(pipe: &mut Pipe, buffer: &mut [u8]) -> io::Result<usize> {
     pipe.read(buffer)
 }
 
-#[cfg(unix)]
 fn connect_pipe() -> io::Result<Pipe> {
     for path in unix_socket_paths(|key| std::env::var_os(key)) {
         if let Ok(pipe) = Pipe::connect(path) {
@@ -437,7 +348,6 @@ fn connect_pipe() -> io::Result<Pipe> {
     Err(io::ErrorKind::NotFound.into())
 }
 
-#[cfg(any(unix, test))]
 fn unix_socket_paths(
     env: impl FnMut(&str) -> Option<std::ffi::OsString>,
 ) -> impl Iterator<Item = std::path::PathBuf> {
@@ -515,97 +425,5 @@ mod tests {
         assert_eq!(payload["timestamps"]["end"], 1_700_000_084_u64);
         assert!(!message.to_string().contains("opaque-stream-path"));
         assert!(activity_message(8, None)["args"]["activity"].is_null());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_pipe_handshakes_publishes_and_clears_on_disconnect() {
-        use std::ffi::c_void;
-        use std::os::windows::io::{AsRawHandle, FromRawHandle};
-        use std::ptr::null_mut;
-        use windows_sys::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE};
-        use windows_sys::core::BOOL;
-
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn CreateNamedPipeW(
-                name: *const u16,
-                open_mode: u32,
-                pipe_mode: u32,
-                max_instances: u32,
-                out_size: u32,
-                in_size: u32,
-                timeout: u32,
-                security: *mut c_void,
-            ) -> HANDLE;
-            fn ConnectNamedPipe(pipe: HANDLE, overlapped: *mut c_void) -> BOOL;
-        }
-
-        fn receive(pipe: &mut Pipe, expected_opcode: u32) -> Value {
-            let mut header = [0; 8];
-            pipe.read_exact(&mut header).unwrap();
-            let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-            assert!(size <= MAX_PAYLOAD);
-            assert_eq!(
-                u32::from_le_bytes(header[..4].try_into().unwrap()),
-                expected_opcode
-            );
-            let mut payload = vec![0; size];
-            pipe.read_exact(&mut payload).unwrap();
-            serde_json::from_slice(&payload).unwrap()
-        }
-
-        let name = format!(
-            r"\\.\pipe\music-cli-test-{}-{:x}",
-            std::process::id(),
-            rand::random::<u64>()
-        );
-        let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
-        let handle = unsafe { CreateNamedPipeW(wide.as_ptr(), 3, 0, 1, 4096, 4096, 0, null_mut()) };
-        assert_ne!(
-            handle,
-            INVALID_HANDLE_VALUE,
-            "{}",
-            io::Error::last_os_error()
-        );
-        let mut server = unsafe { Pipe::from_raw_handle(handle) };
-        let peer = std::thread::spawn(move || {
-            if unsafe { ConnectNamedPipe(server.as_raw_handle(), null_mut()) } == 0 {
-                assert_eq!(
-                    io::Error::last_os_error().raw_os_error(),
-                    Some(ERROR_PIPE_CONNECTED as i32)
-                );
-            }
-            assert_eq!(
-                receive(&mut server, HANDSHAKE),
-                json!({"v": 1, "client_id": "123"})
-            );
-            send_json(
-                &mut server,
-                FRAME,
-                &json!({"cmd": "DISPATCH", "evt": "READY"}),
-            )
-            .unwrap();
-            assert_eq!(
-                receive(&mut server, FRAME)["args"]["activity"]["details"],
-                "Test song"
-            );
-            assert!(receive(&mut server, FRAME)["args"]["activity"].is_null());
-        });
-
-        let mut session = Session::open(open_named_pipe(&name).unwrap(), "123").unwrap();
-        let activity = Activity {
-            title: "Test song".into(),
-            artist: "Test artist".into(),
-            album: String::new(),
-            start_ms: 100_000,
-            duration_ms: None,
-        };
-        while !session.ready {
-            session.update(Some(&activity)).unwrap();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        clear_connection(Some(session));
-        peer.join().unwrap();
     }
 }
