@@ -1,8 +1,9 @@
-use super::api::{ResolvedScAudio, ScApi};
+use super::api::ScApi;
 use super::edit::{Lists, Place};
 use super::model::{ScPlaylist, ScTrackItem, ScUser};
 use super::secrets::{ScSecretStore, StoredScSession};
 use crate::core::types::RequestId;
+use crate::core::yt::elsewhere::{Finder, Opened, Version};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -35,6 +36,7 @@ pub enum ScRequest {
     ResolveTrack {
         request_id: RequestId,
         item: ScTrackItem,
+        version: Version,
     },
     /// Take a song out of the account, or move it to the top there.
     EditSong {
@@ -80,7 +82,7 @@ pub enum ScResponse {
     TrackResolved {
         request_id: RequestId,
         item: ScTrackItem,
-        result: Result<ResolvedScAudio, String>,
+        result: Result<Opened, String>,
     },
     SongEdited {
         id: String,
@@ -107,7 +109,8 @@ fn run_worker(config_dir: PathBuf, req_rx: Receiver<ScRequest>, res_tx: Sender<S
     let store = ScSecretStore::new(&config_dir);
     let mut api = ScApi::new(config_dir.join("sc-cache"), None);
     api.set_store(store.clone());
-    serve(store, api, req_rx, res_tx);
+    let finder = Finder::new(config_dir.join("youtube-songs.json"));
+    serve(store, api, finder, req_rx, res_tx);
 }
 
 /// How soon a profile that could not be fetched is asked for again; doubles
@@ -143,6 +146,7 @@ fn fetch_user(store: &ScSecretStore, api: &mut ScApi) -> Result<ScUser, String> 
 fn serve(
     store: ScSecretStore,
     mut api: ScApi,
+    mut finder: Finder,
     req_rx: Receiver<ScRequest>,
     res_tx: Sender<ScResponse>,
 ) {
@@ -275,8 +279,12 @@ fn serve(
                     result,
                 });
             }
-            ScRequest::ResolveTrack { request_id, item } => {
-                let result = api.resolve_audio(&item);
+            ScRequest::ResolveTrack {
+                request_id,
+                item,
+                version,
+            } => {
+                let result = finder.open(&mut api, &item, &version);
                 let _ = res_tx.send(ScResponse::TrackResolved {
                     request_id,
                     item,

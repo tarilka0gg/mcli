@@ -180,10 +180,15 @@ pub fn draw_sc_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
         .map(|(idx, track)| {
             let is_sel = idx == app.sc.selected;
             let is_playing = playing_id == Some(track.track_id());
-            let dur = track
+            let mut dur = track
                 .duration_ms
                 .map(format_time_ms)
                 .unwrap_or_else(|| "--:--".into());
+            // SoundCloud keeps it to itself: it will come from YouTube, or not at all
+            if track.locked {
+                let mark = if app.config.locked_from_youtube { "yt" } else { "locked" };
+                dur = format!("{mark} {dur}");
+            }
             let prefix = if is_playing {
                 "▶ "
             } else if is_sel {

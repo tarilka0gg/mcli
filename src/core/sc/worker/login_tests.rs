@@ -295,7 +295,8 @@ fn worker(fake: &Fake) -> (Sender<ScRequest>, Receiver<ScResponse>) {
     let (res_tx, responses) = unbounded();
     let (store, mut api) = (fake.store(), fake.api(None));
     api.token_url = format!("{}/oauth/token", fake.url);
-    std::thread::spawn(move || serve(store, api, req_rx, res_tx));
+    let finder = Finder::new(fake.dir.join("picks"));
+    std::thread::spawn(move || serve(store, api, finder, req_rx, res_tx));
     (requests, responses)
 }
 

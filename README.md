@@ -1,6 +1,6 @@
 # mcli
 
-A terminal music player for your own music folder, SoundCloud and (experimental) Spotify, written in Rust.
+A terminal music player for your own music folder, SoundCloud and (experimental) YouTube Music and Spotify, written in Rust.
 
 mcli plays your local library, streams SoundCloud, and keeps a copy of everything you listen to on disk. It is built to stay light while it plays: a spinning ASCII cover at full frame rate costs a few percent of one core, and an idle player sleeps.
 
@@ -38,6 +38,8 @@ The command is `music`.
 
 - **Local library.** Opens `~/Music` by default (or any folder you give it), indexes it at once and remembers where you were. Rows show the title first and the artist on the right.
 - **SoundCloud.** Search, stream, your likes and your playlists. Log in once by pasting your `oauth_token` cookie.
+- **Go+ and locked songs.** SoundCloud gives many label songs only to its own apps. mcli then plays the same song from YouTube and says so; `Y` takes another version. See [Songs SoundCloud keeps to itself](#songs-soundcloud-keeps-to-itself).
+- **YouTube Music (experimental).** Search, your liked songs and your playlists, with the login your browser already has. Its tab appears only after you sign in. See [YouTube Music](#youtube-music-experimental).
 - **Spotify (experimental).** Search, your liked songs and your playlists, for accounts with Premium. Its tab appears only after you sign in. See [Spotify](#spotify-experimental).
 - **Keeps what you play.** Every SoundCloud track you play is saved into your music folder, tagged and with its cover embedded.
 - **Mirrors your SoundCloud.** `D` downloads your likes into `SoundCloud/Likes/` and each playlist into `SoundCloud/Playlists/<name>/`, in SoundCloud's order, each list as one album with its cover and an `.m3u8`. Re-running only fetches what is new, four downloads at a time.
@@ -110,7 +112,7 @@ music ~/Music    # a specific folder
 | `←` `→` | Seek 10 s |
 | `N` `P` | Next / previous |
 | `C` | Show the playing track in the list (leaves folders and search) |
-| `1` `2` `3` | Local / SoundCloud / Spotify (once signed in) |
+| `1` `2` `3` `4` | Local / SoundCloud / then Spotify and YouTube Music, each once signed in |
 | `F1` `F2` `F3` `F4` | All tracks / albums / artists / folders as playlists (`F5` plays a whole folder, or everything of an artist) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
 | `X` `R` | Shuffle (the whole list, each song once) / repeat (off, all, one) |
@@ -123,8 +125,9 @@ music ~/Music    # a specific folder
 | `Delete` | Delete the song from this computer (all saved copies go to the trash, and `D` does not download it again) |
 | `Ctrl+Delete` | The same, and take it out of your SoundCloud likes and playlist |
 | `D` | On the SoundCloud tab: download likes and playlists |
+| `Y` | A SoundCloud song that plays from YouTube: take another version, and keep it |
 | `T` | Attach lyrics to a local track |
-| `O` | Settings (folder, output, equalizer, SoundCloud, Spotify, Discord) |
+| `O` | Settings (folder, output, equalizer, SoundCloud, YouTube Music, Spotify, Discord) |
 | `?` `Q` | Help / quit |
 
 Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
@@ -153,6 +156,25 @@ The login is stored in `~/.config/term-player/sc-session`, readable only by you.
 
 Auto-save can be switched off in Settings › SoundCloud or with `"auto_save_played": false` in `config.json`.
 
+## Songs SoundCloud keeps to itself
+
+Some songs are a 30-second preview without Go+, encrypted for SoundCloud's own apps (with Go+ too), or blocked in your country. In the lists they have a small `yt`. mcli does not break the encryption. It looks for the same recording on YouTube: title, artist and length must agree, the label's own upload comes first, and remixes, covers, live, slowed and sped-up versions are left out. If nothing fits, it says so instead of playing something else.
+
+The song's name is sent to YouTube for this, without any login. What was found is kept in `~/.config/term-player/youtube-songs.json`, so each song is searched for once. These songs are only played, not saved. Settings › SoundCloud, or `"locked_from_youtube": false` in `config.json`, switches it off.
+
+## YouTube Music (experimental)
+
+Tested against stand-ins only, not yet with a real account. Reports are welcome.
+
+Settings (`O`) › YouTube Music › *Sign in*:
+
+- **Firefox, Zen, LibreWolf, Floorp, Waterfox:** choose the browser; you only have to be signed in to YouTube there. mcli keeps no copy of that login, it reads it from the browser each time.
+- **Chrome and others** encrypt their cookies, so give the path of an exported `cookies.txt`, or paste the `Cookie` header of a request to music.youtube.com. A pasted login is stored in `~/.config/term-player/youtube-session`, readable only by you. It opens your whole Google account: treat it like a password.
+
+`Shift+L` then `Shift+X` signs out in mcli; the browser stays signed in. Songs are only played, not saved.
+
+YouTube has no official way in for other players, so a change on its side can stop this until mcli is updated. If a song does not start and [yt-dlp](https://github.com/yt-dlp/yt-dlp) is installed, mcli asks it for help. mcli is not made or endorsed by YouTube.
+
 ## Spotify (experimental)
 
 Written from Spotify's documentation and tested against stand-ins only, not yet with a real Premium account. Reports are welcome.
@@ -160,7 +182,7 @@ Written from Spotify's documentation and tested against stand-ins only, not yet 
 You need Spotify Premium and a free app of your own at Spotify, because Spotify does not let one app be shared by everybody:
 
 1. At [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) choose *Create app*. Any name; tick *Web API*; as redirect URI add exactly `http://127.0.0.1:8898/callback`.
-2. In mcli open settings (`O`) › Spotify › *Sign in* and paste the app's *Client ID*. Your browser asks for permission, and tab `3` appears.
+2. In mcli open settings (`O`) › Spotify › *Sign in* and paste the app's *Client ID*. Your browser asks for permission, and its tab appears.
 
 Two players can play the songs; the choice is in settings:
 

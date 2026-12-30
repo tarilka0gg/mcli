@@ -72,7 +72,7 @@ impl App {
             let entry = self.queue.current()?;
             return match &entry.source {
                 QueueSource::SoundCloud(item) => Some(Song::SoundCloud(item.clone())),
-                QueueSource::Spotify(_) => None,
+                QueueSource::Spotify(_) | QueueSource::YouTube(_) => None,
                 QueueSource::ImportedLocal(track) => Some(Song::Local(Box::new((**track).clone()))),
                 QueueSource::Local => {
                     Some(Song::Local(Box::new(self.local_track(entry.track_id)?.clone())))
@@ -88,17 +88,27 @@ impl App {
                 let item = self.sc.current_tracks()?.get(self.sc.selected)?;
                 Some(Song::SoundCloud(item.clone()))
             }
-            SourceTab::Spotify => None,
+            SourceTab::Spotify | SourceTab::YouTube => None,
         }
     }
 
-    /// Spotify songs are only played here, not saved, sorted or deleted.
-    fn picked_spotify(&self) -> bool {
-        if self.view_mode == PlayerView::Split {
-            return self.active_tab == SourceTab::Spotify;
+    /// The service whose songs are only played here, not saved, sorted or
+    /// deleted, if one of them is picked.
+    fn picked_service(&self) -> Option<&'static str> {
+        let tab = if self.view_mode == PlayerView::Split {
+            self.active_tab
+        } else {
+            match self.queue.current()?.source {
+                QueueSource::Spotify(_) => SourceTab::Spotify,
+                QueueSource::YouTube(_) => SourceTab::YouTube,
+                _ => return None,
+            }
+        };
+        match tab {
+            SourceTab::Spotify => Some("Spotify"),
+            SourceTab::YouTube => Some("YouTube Music"),
+            SourceTab::Local | SourceTab::SoundCloud => None,
         }
-        let source = self.queue.current().map(|entry| &entry.source);
-        matches!(source, Some(QueueSource::Spotify(_)))
     }
 
     /// The song's files: every saved copy of a SoundCloud song (Likes,
@@ -139,10 +149,11 @@ impl App {
     /// song also leaves the SoundCloud likes and playlists.
     pub fn delete_song(&mut self, account: bool) {
         let Some(song) = self.picked_song() else {
-            self.set_status(if self.picked_spotify() {
-                "Spotify songs are only played here: remove them in the Spotify app"
-            } else {
-                "Select a song to delete"
+            self.set_status(match self.picked_service() {
+                Some(name) => {
+                    format!("{name} songs are only played here: remove them in the {name} app")
+                }
+                None => "Select a song to delete".into(),
             });
             return;
         };
@@ -240,10 +251,9 @@ impl App {
     /// list. On a song that is first here already: back to its own place.
     pub fn song_to_top(&mut self) {
         let Some(song) = self.picked_song() else {
-            self.set_status(if self.picked_spotify() {
-                "Spotify lists keep the order they have at Spotify"
-            } else {
-                "Select a song to move to the top"
+            self.set_status(match self.picked_service() {
+                Some(name) => format!("{name} lists keep the order they have at {name}"),
+                None => "Select a song to move to the top".into(),
             });
             return;
         };
@@ -498,6 +508,7 @@ mod tests {
                 duration_ms: None,
                 artwork_url: None,
                 permalink_url: None,
+                locked: false,
             })
             .into();
         app.sc.selected = 2;
@@ -529,6 +540,7 @@ mod tests {
             duration_ms: None,
             artwork_url: None,
             permalink_url: None,
+            locked: false,
         };
         app.sc.likes_loaded = true;
         app.sc.likes_tracks = vec![item("1"), item("2"), item("3")];

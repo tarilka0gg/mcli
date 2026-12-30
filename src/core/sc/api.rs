@@ -1,6 +1,7 @@
 use super::model::{ScPlaylist, ScTrackItem, ScUser};
 use super::secrets::ScSecretStore;
 use super::session;
+use crate::core::yt::matching::Wanted;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -42,9 +43,22 @@ pub enum ResolvedScAudio {
     },
 }
 
-/// Resolve error for tracks SoundCloud only streams to its own apps:
-/// Go+ previews, DRM-encrypted streams, region blocks.
-pub const NO_STREAM: &str = "SoundCloud gives no stream for this track (Go+, DRM or blocked in your region)";
+/// How the error for tracks SoundCloud only streams to its own apps begins;
+/// the reason follows.
+pub const NO_STREAM: &str = "Locked on SoundCloud";
+
+/// Why a song has no sound.
+pub struct Refusal {
+    pub message: String,
+    /// The song is there but locked: what to look for elsewhere.
+    pub wanted: Option<Wanted>,
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self { message, wanted: None }
+    }
+}
 
 pub struct ScApi {
     agent: ureq::Agent,
@@ -55,7 +69,7 @@ pub struct ScApi {
     /// Where the login lives, so an expiring token can be renewed.
     store: Option<ScSecretStore>,
     /// SoundCloud's API and token addresses; tests point them at a fake server.
-    pub(super) api_base: String,
+    pub(crate) api_base: String,
     pub(super) token_url: String,
     /// SoundCloud's bot protection asked for a browser: no new likes until then.
     pub(super) likes_blocked: Option<std::time::Instant>,
@@ -155,7 +169,7 @@ impl ScApi {
     }
 
     #[cfg(test)]
-    pub(super) fn set_client_id(&mut self, id: &str) {
+    pub(crate) fn set_client_id(&mut self, id: &str) {
         self.client_id = Some(id.into());
     }
 
@@ -612,29 +626,48 @@ impl ScApi {
     }
 
     pub fn resolve_audio(&mut self, item: &ScTrackItem) -> Result<ResolvedScAudio, String> {
+        self.open_song(item).map_err(|refusal| refusal.message)
+    }
+
+    pub fn open_song(&mut self, item: &ScTrackItem) -> Result<ResolvedScAudio, Refusal> {
         let track_id: String = item.id.chars().filter(char::is_ascii_digit).collect();
         let track_id = if track_id.is_empty() {
             item.id.as_str()
         } else {
             track_id.as_str()
         };
-        let auth = self.optional_auth();
-        let track = self.get_json(&format!("/tracks/{track_id}"), &[], auth)?;
+        let mut auth = self.optional_auth();
+        let address = format!("/tracks/{track_id}");
+        let mut track = self.get_json(&address, &[], auth)?;
+        let mut candidates = stream_candidates(&track);
+        // With a login SoundCloud may only offer the encrypted streams of its
+        // own apps, and visitors a plain one.
+        if candidates.is_empty()
+            && auth
+            && let Ok(open) = self.get_json(&address, &[], false)
+        {
+            candidates = stream_candidates(&open);
+            if !candidates.is_empty() {
+                (track, auth) = (open, false);
+            }
+        }
+        if candidates.is_empty() {
+            return Err(Refusal {
+                message: format!("{NO_STREAM}: {}", why_locked(&track)),
+                wanted: Some(wanted(&track, item)),
+            });
+        }
         let track_auth = track
             .get("track_authorization")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let candidates = stream_candidates(&track);
-        if candidates.is_empty() {
-            return Err(NO_STREAM.into());
-        }
 
         // Prefer progressive HTTP streaming (instant start, zero disk cache).
         let mut last_error = None;
         for candidate in &candidates {
             if candidate.protocol == "progressive" {
-                match self.resolve_transcoding_url(&candidate.url, &track_auth) {
+                match self.resolve_transcoding_url(&candidate.url, &track_auth, auth) {
                     Ok(stream_url) => {
                         return Ok(ResolvedScAudio::Stream {
                             url: stream_url,
@@ -650,7 +683,7 @@ impl ScApi {
         // Fallback to HLS segment assembly into bounded local cache.
         for candidate in &candidates {
             if candidate.protocol == "hls" {
-                match self.download_hls_to_cache(item, candidate, &track_auth) {
+                match self.download_hls_to_cache(item, candidate, &track_auth, auth) {
                     Ok(path) => {
                         // The cached file is played as a local track, which loses the
                         // artwork URL; keep the cover next to it for the art loader.
@@ -666,13 +699,16 @@ impl ScApi {
             }
         }
 
-        Err(last_error.unwrap_or_else(|| "Could not open the SoundCloud stream".into()))
+        Err(last_error
+            .unwrap_or_else(|| "Could not open the SoundCloud stream".to_owned())
+            .into())
     }
 
     fn resolve_transcoding_url(
         &mut self,
         transcoding_url: &str,
         track_auth: &str,
+        auth: bool,
     ) -> Result<String, String> {
         let client_id = self.ensure_client_id()?;
         let mut url =
@@ -684,7 +720,6 @@ impl ScApi {
                 q.append_pair("track_authorization", track_auth);
             }
         }
-        let auth = self.optional_auth();
         let value = self.get_json(url.as_str(), &[], auth)?;
         value
             .get("url")
@@ -698,6 +733,7 @@ impl ScApi {
         item: &ScTrackItem,
         candidate: &TranscodingCandidate,
         track_auth: &str,
+        auth: bool,
     ) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.cache_dir)
             .map_err(|_| "Could not create the SoundCloud cache folder")?;
@@ -709,7 +745,7 @@ impl ScApi {
             return Ok(final_path);
         }
 
-        let playlist_url = self.resolve_transcoding_url(&candidate.url, track_auth)?;
+        let playlist_url = self.resolve_transcoding_url(&candidate.url, track_auth, auth)?;
         let m3u8 = self.get_text(&playlist_url)?;
         let segments = parse_hls_segments(&m3u8, &playlist_url);
         if segments.is_empty() {
@@ -761,6 +797,49 @@ struct TranscodingCandidate {
     url: String,
     ext: String,
     codec: String,
+}
+
+/// Streams there are, but none that is whole and plain.
+fn is_locked(track: &Value) -> bool {
+    let streams = track["media"]["transcodings"].as_array();
+    track["policy"] == "BLOCK"
+        || streams.is_some_and(|streams| !streams.is_empty()) && stream_candidates(track).is_empty()
+}
+
+fn why_locked(track: &Value) -> &'static str {
+    let streams = track["media"]["transcodings"].as_array();
+    let mut streams = streams.into_iter().flatten();
+    if track["policy"] == "BLOCK" {
+        "blocked in your country"
+    } else if track["policy"] == "SNIP" || streams.clone().any(|stream| stream["snipped"] == true) {
+        "30-second preview without Go+"
+    } else if streams.any(|stream| {
+        let protocol = stream["format"]["protocol"].as_str();
+        protocol.is_some_and(|protocol| protocol.contains("encrypted"))
+    }) {
+        "encrypted for its own apps"
+    } else {
+        "no stream"
+    }
+}
+
+/// What tells the song apart elsewhere. Labels say who made it and give the
+/// recording's number; the uploader may be the label itself.
+fn wanted(track: &Value, item: &ScTrackItem) -> Wanted {
+    let label = &track["publisher_metadata"];
+    let text = |name: &str| label[name].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let mut artists = vec![item.artist.clone()];
+    if let Some(artist) = text("artist") {
+        artists.insert(0, artist.to_owned());
+    }
+    artists.dedup();
+    Wanted {
+        title: item.title.clone(),
+        artists,
+        duration_ms: track["full_duration"].as_u64().or(item.duration_ms),
+        explicit: label["explicit"].as_bool(),
+        isrc: text("isrc").map(str::to_owned),
+    }
 }
 
 fn stream_candidates(track: &Value) -> Vec<TranscodingCandidate> {
@@ -969,6 +1048,7 @@ pub(crate) fn parse_track(value: &Value) -> Option<ScTrackItem> {
         duration_ms,
         artwork_url,
         permalink_url,
+        locked: is_locked(value),
     })
 }
 
@@ -1198,7 +1278,7 @@ mod tests {
             ext: "mp3".into(),
             codec: "mp3".into(),
         };
-        api.download_hls_to_cache(&item, &candidate, "")
+        api.download_hls_to_cache(&item, &candidate, "", false)
     }
 
     #[test]

@@ -77,6 +77,8 @@ fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEve
                         let _ = events.send(SaveEvent::Saved(path));
                     }
                     Ok(SaveOutcome::AlreadyPresent(_)) => {}
+                    // the player has said so, and may have found it elsewhere
+                    Err(err) if err.starts_with(NO_STREAM) => {}
                     Err(err) => status(format!("Not saved '{}': {err}", item.title)),
                 }
             }
@@ -253,7 +255,7 @@ fn save_all(
                 }
                 ordered.push((outcome.path().to_path_buf(), item));
             }
-            Some(Err(err)) if err == NO_STREAM => {
+            Some(Err(err)) if err.starts_with(NO_STREAM) => {
                 let name = format!("{} - {}", item.artist, item.title);
                 tally.unavailable.insert(item.id.clone(), name);
             }

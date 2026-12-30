@@ -2,8 +2,12 @@ use super::App;
 use crate::core::audio::decode::DecodeError;
 use crate::core::marks::{sc_key, song_key};
 use crate::core::queue::{QueueEntry, QueueEntryId, QueueSource, QueueTransition};
+use crate::core::sc::api::NO_STREAM;
 use crate::core::types::*;
+use crate::core::yt::elsewhere::Version;
+use crate::core::yt::streams::NOT_PLAYED;
 use rand::Rng;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub(super) struct OpenIntent {
@@ -21,7 +25,22 @@ pub(super) struct Transport {
     /// Set while the queue moves by itself: how many files in a row were
     /// broken or gone. A track the user picked is never skipped.
     skipped: Option<u8>,
+    /// Where the song is, or was told to go, and whether it is paused.
+    heard: Option<(u64, bool)>,
+    /// A YouTube address that stopped working is replaced at this time.
+    renew: Option<(Instant, OpenIntent)>,
+    /// How many times in a row that was, and the last time.
+    renewed: Option<(usize, Instant)>,
 }
+
+/// YouTube refuses parts of a song for some seconds now and then, and an
+/// address is good for some hours only. A new one plays on from there.
+const RENEW_AFTER: [Duration; 4] = [
+    Duration::ZERO,
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+];
 
 /// Then something else is wrong (folder or drive gone): stop and say so.
 const MAX_SKIPS: u8 = 5;
@@ -66,6 +85,7 @@ impl App {
         queue.reshuffle(self.config.shuffle, |entry| match &entry.source {
             QueueSource::SoundCloud(item) => sc_key(&item.number()),
             QueueSource::Spotify(song) => song.uri(),
+            QueueSource::YouTube(song) => format!("youtube:{}", song.id),
             _ => self
                 .queued_local(entry)
                 .map_or_else(|| entry.track_id.to_string(), song_key),
@@ -122,6 +142,7 @@ impl App {
                 self.resolve_sc_current(entry.id, item, intent);
             }
             QueueSource::Spotify(song) => self.open_spotify_song(&entry, song, intent),
+            QueueSource::YouTube(song) => self.open_youtube_song(&entry, song, intent),
         }
     }
 
@@ -192,6 +213,9 @@ impl App {
         {
             return;
         }
+        if self.renew_address(&error, track_id) {
+            return;
+        }
         if self.transport.opened_entry.is_none() {
             self.transport.active_open = None;
             self.transport.pause_requested = None;
@@ -215,6 +239,114 @@ impl App {
         self.set_status(message);
     }
 
+    fn renew_address(&mut self, error: &DecodeError, track_id: TrackId) -> bool {
+        let meta = self.pending_stream_meta.as_ref().or(self.stream_now_playing.as_ref());
+        let from_youtube = meta.is_some_and(|meta| {
+            meta.id == track_id
+                && matches!(&meta.source, TrackSource::HttpVod { url, .. } if url.contains(".googlevideo.com/"))
+        });
+        let refused = matches!(error, DecodeError::Http(error) if error.rejects_url());
+        let times = self.transport.renewed.map_or(0, |(times, _)| times);
+        let Some(&wait) = RENEW_AFTER.get(times).filter(|_| from_youtube && refused) else {
+            return false;
+        };
+        let now = Instant::now();
+        let (resume_ms, paused) = self.transport.heard.unzip();
+        let paused = self.transport.pause_requested.or(paused).unwrap_or(false);
+        let intent = OpenIntent {
+            autoplay: !paused,
+            resume_ms,
+        };
+        self.transport.renewed = Some((times + 1, now));
+        self.transport.renew = Some((now + wait, intent));
+        self.transport.active_open = None;
+        self.transport.opened_entry = None;
+        self.transport.pending_seek = None;
+        if !wait.is_zero() {
+            self.set_status("YouTube refuses this part of the song, trying again…");
+        }
+        true
+    }
+
+    /// Once a tick: notes where the song is, and brings a new address.
+    pub(super) fn follow_song(&mut self) {
+        let paused = match self.snapshot.state {
+            TransportState::Playing => Some(false),
+            TransportState::Paused => Some(true),
+            _ => None,
+        };
+        if let Some(paused) = paused
+            && self.transport.opened_entry.is_some()
+            && self.transport.pending_seek.is_none()
+        {
+            self.transport.heard = Some((self.snapshot.position_ms, paused));
+            self.transport.renewed.take_if(|(_, at)| at.elapsed() > Duration::from_secs(30));
+        }
+        let now = Instant::now();
+        let Some((_, intent)) = self.transport.renew.take_if(|(at, _)| *at <= now) else {
+            return;
+        };
+        let Some(entry) = self.queue.current().cloned() else {
+            return;
+        };
+        match &entry.source {
+            QueueSource::SoundCloud(item) => {
+                self.ask_for_sc_song(entry.id, item, Version::Any, intent);
+            }
+            QueueSource::YouTube(song) => self.open_youtube_song(&entry, song, intent),
+            _ => {}
+        }
+    }
+
+    /// The song never came to its first sound. While the queue moves by
+    /// itself the next one is played, if it is only this song's doing.
+    pub(super) fn song_has_no_sound(&mut self, message: String) {
+        if self.transport.opened_entry.is_some() {
+            // it was another version of the song that plays
+            self.set_status(message);
+            self.reset_queue_requests();
+            return;
+        }
+        let only_this = [NO_STREAM, NOT_PLAYED].iter().any(|start| message.starts_with(start));
+        if let Some(skipped) = self.transport.skipped
+            && only_this
+            && skipped < MAX_SKIPS
+            && let Some(pos) = self.queue.next(self.config.repeat, false)
+        {
+            self.advance_to(pos);
+            self.transport.skipped = Some(skipped + 1);
+            self.set_status(format!("Skipped a song: {message}"));
+            return;
+        }
+        self.set_status(message);
+    }
+
+    /// `y`: the song that plays from YouTube instead of SoundCloud is not the
+    /// right one.
+    pub fn another_version(&mut self) {
+        let current = self.queue.current().cloned();
+        let found = self.sc.from_youtube.as_ref();
+        let (Some(entry), Some((_, id))) = (
+            current,
+            found.filter(|(entry, _)| self.queue.current().is_some_and(|now| now.id == *entry)),
+        ) else {
+            self.set_status("Another version: only for SoundCloud songs that play from YouTube");
+            return;
+        };
+        let QueueSource::SoundCloud(item) = &entry.source else {
+            return;
+        };
+        let version = Version::Another(id.clone());
+        self.revoke_prime();
+        self.queue.revision += 1;
+        let intent = OpenIntent {
+            autoplay: true,
+            resume_ms: None,
+        };
+        self.ask_for_sc_song(entry.id, item, version, intent);
+        self.set_status(format!("Looking for another version of '{}'…", item.title));
+    }
+
     pub(super) fn prime_next_track(&mut self) {
         let next = self.queue.next(self.config.repeat, true);
         let entry = next.and_then(|pos| self.queue.entry(pos));
@@ -223,7 +355,7 @@ impl App {
                 self.queued_local(entry).map(Playable::from)
             }
             QueueSource::Spotify(song) => self.spotify_ahead(song),
-            QueueSource::SoundCloud(_) => None,
+            QueueSource::SoundCloud(_) | QueueSource::YouTube(_) => None,
         });
         match playable {
             playable @ Some(_) => {
@@ -403,6 +535,8 @@ impl App {
         self.queue.revision += 1;
         let request_id = self.alloc_req();
         self.transport.pending_seek = Some(request_id);
+        let paused = self.transport.heard.is_some_and(|(_, paused)| paused);
+        self.transport.heard = Some((target_ms, paused));
         self.send_audio(AudioCommand::Seek {
             target_ms,
             request_id,

@@ -58,19 +58,23 @@ impl<T> Default for SpList<T> {
 }
 
 impl<T> SpList<T> {
-    #[cfg(target_os = "linux")]
-    pub(super) fn request(&self) -> Option<RequestId> {
+    pub(super) fn asked(&self) -> Option<RequestId> {
         self.request
     }
 
-    fn begin(&mut self, request: RequestId) {
+    /// Neither here nor on its way.
+    pub(super) fn missing(&self) -> bool {
+        !self.loaded && !self.busy
+    }
+
+    pub(super) fn begin(&mut self, request: RequestId) {
         self.busy = true;
         self.loaded = false;
         self.request = Some(request);
     }
 
     /// The error to show, if there is one.
-    fn take(&mut self, page: Answer<T>) -> Option<String> {
+    pub(super) fn take(&mut self, page: Answer<T>) -> Option<String> {
         self.busy = !page.last;
         match page.result {
             Ok(items) => {
@@ -354,10 +358,8 @@ impl App {
         let state = &self.spotify;
         let missing = match state.section {
             ScSection::Search => false,
-            ScSection::Likes => !state.likes.loaded && !state.likes.busy,
-            ScSection::Playlists => {
-                state.open.is_none() && !state.playlists.loaded && !state.playlists.busy
-            }
+            ScSection::Likes => state.likes.missing(),
+            ScSection::Playlists => state.open.is_none() && state.playlists.missing(),
         };
         if missing && state.account.is_some() {
             self.spotify_refresh();

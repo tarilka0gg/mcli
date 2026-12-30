@@ -20,6 +20,8 @@ pub enum SettingsAction {
     #[cfg(windows)]
     OutputMode,
     AutoSave,
+    LockedFromYouTube,
+    YouTubeAccount,
     SpotifyAccount,
     SpotifyPlayer,
     SoloistSetup,
@@ -273,6 +275,23 @@ fn rows(app: &App) -> Vec<Row> {
         ),
     ));
 
+    rows.push(Row::action(
+        SettingsAction::LockedFromYouTube,
+        format!(
+            "Go+ and locked songs from YouTube · {}",
+            enabled_label(app.config.locked_from_youtube)
+        ),
+    ));
+
+    rows.push(Row::section("YouTube Music"));
+    rows.push(Row::action(
+        SettingsAction::YouTubeAccount,
+        match &app.yt.account {
+            Some(name) => format!("Account · {name}"),
+            None => "Sign in with your browser's login".into(),
+        },
+    ));
+
     rows.push(Row::section("Spotify"));
     if let Some(name) = &app.spotify.account {
         rows.push(Row::action(
@@ -456,6 +475,8 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         #[cfg(windows)]
         SettingsAction::OutputMode => app.toggle_output_mode(),
         SettingsAction::AutoSave => app.toggle_auto_save(),
+        SettingsAction::LockedFromYouTube => app.toggle_locked_from_youtube(),
+        SettingsAction::YouTubeAccount => app.open_youtube_dialog(),
         SettingsAction::SpotifyAccount => app.open_spotify_dialog(),
         SettingsAction::SpotifyPlayer => app.cycle_spotify_player(),
         SettingsAction::SoloistSetup => app.open_soloist_dialog(),

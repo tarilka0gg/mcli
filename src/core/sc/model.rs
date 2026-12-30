@@ -56,6 +56,9 @@ pub struct ScTrackItem {
     pub duration_ms: Option<u64>,
     pub artwork_url: Option<String>,
     pub permalink_url: Option<String>,
+    /// SoundCloud plays it only in its own apps, or only its beginning.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl std::fmt::Debug for ScTrackItem {

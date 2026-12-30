@@ -47,6 +47,7 @@ pub struct AppConfig {
     /// Local and SoundCloud. Not longer: three entries mean an old release's file.
     pub tab_views: [PlayerView; 2],
     pub spotify_view: PlayerView,
+    pub youtube_view: PlayerView,
     pub spotify_player: SpotifyPlayer,
     /// The user's own app at developer.spotify.com.
     pub spotify_client_id: String,
@@ -62,6 +63,8 @@ pub struct AppConfig {
     pub discord_rpc_client_id: String,
     /// Save every played SoundCloud track into the music folder.
     pub auto_save_played: bool,
+    /// Play songs SoundCloud keeps to its own apps from YouTube.
+    pub locked_from_youtube: bool,
     pub global_hotkeys_enabled: bool,
     pub hotkey_play_pause: String,
     pub hotkey_next: String,
@@ -113,6 +116,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             zen_layout,
             active_tab,
             spotify_view,
+            youtube_view,
             spotify_player,
             spotify_client_id,
             local_view,
@@ -125,6 +129,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             discord_rpc_enabled,
             discord_rpc_client_id,
             auto_save_played,
+            locked_from_youtube,
             global_hotkeys_enabled,
             hotkey_play_pause,
             hotkey_next,
@@ -175,6 +180,7 @@ impl Default for AppConfig {
             active_tab: SourceTab::Local,
             tab_views: [PlayerView::Split; 2],
             spotify_view: PlayerView::Split,
+            youtube_view: PlayerView::Split,
             spotify_player: SpotifyPlayer::BuiltIn,
             spotify_client_id: String::new(),
             local_view: LocalView::Tracks,
@@ -187,6 +193,7 @@ impl Default for AppConfig {
             discord_rpc_enabled: false,
             discord_rpc_client_id: String::new(),
             auto_save_played: true,
+            locked_from_youtube: true,
             global_hotkeys_enabled: true,
             hotkey_play_pause: "Ctrl+Alt+Space".into(),
             hotkey_next: "Ctrl+Alt+Right".into(),
@@ -204,6 +211,7 @@ impl AppConfig {
             SourceTab::Local => &mut self.tab_views[0],
             SourceTab::SoundCloud => &mut self.tab_views[1],
             SourceTab::Spotify => &mut self.spotify_view,
+            SourceTab::YouTube => &mut self.youtube_view,
         }
     }
 }
@@ -353,6 +361,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         zen_layout,
         active_tab,
         spotify_view,
+        youtube_view,
         spotify_player,
         spotify_client_id,
         local_view,
@@ -360,6 +369,7 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         transition_particles,
         art_scale,
         auto_save_played,
+        locked_from_youtube,
         equalizer.enabled,
         equalizer.preset,
         equalizer.custom_gains,

@@ -57,6 +57,8 @@ tungstenite = { version = "=0.28.0", default-features = false, features = ["hand
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 cpal = { version = "=0.18.2", default-features = false }
+# The YouTube login of the user's browser
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
 trash = "=5.4.2"
 
 [target.'cfg(all(target_os = "android", not(target_has_atomic = "64")))'.dependencies]

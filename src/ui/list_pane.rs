@@ -31,6 +31,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Local => draw_local(frame, app, chunks[2]),
         SourceTab::SoundCloud => super::sc_view::draw_sc_list(frame, app, chunks[2]),
         SourceTab::Spotify => super::spotify_view::draw_list(frame, app, chunks[2]),
+        SourceTab::YouTube => super::youtube_view::draw_list(frame, app, chunks[2]),
     }
 }
 
@@ -42,7 +43,7 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
             app.config.sort_dir.arrow()
         ),
         SourceTab::SoundCloud => "L: log in · F1-F3 · D: download all · enter".to_string(),
-        SourceTab::Spotify => "F1-F3 · enter".to_string(),
+        SourceTab::Spotify | SourceTab::YouTube => "F1-F3 · enter".to_string(),
     };
     let right_w = cells(&right_hint).saturating_add(1);
 
@@ -60,6 +61,7 @@ fn draw_search_and_sort(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Local => "/ search list...",
         SourceTab::SoundCloud => "/ search SoundCloud or paste link + enter...",
         SourceTab::Spotify => "/ search Spotify or paste link + enter...",
+        SourceTab::YouTube => "/ search YouTube Music or paste link + enter...",
     };
 
     let field = app.search_field();

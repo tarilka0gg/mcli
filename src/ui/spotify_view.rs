@@ -5,7 +5,7 @@ use crate::core::spotify::login::REDIRECT;
 use crate::core::spotify::soloist::{DEVICE_NAME, KEY_PAGE};
 use crate::core::types::format_time_ms;
 use crate::ui::hitboxes::HitAction;
-use crate::ui::icons::{cells, fit_cells};
+use crate::ui::icons::cells;
 use crate::ui::sc_view::draw_sections;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -16,7 +16,7 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 const GREEN: Color = Color::Rgb(30, 215, 96);
 const DIM: Color = Color::Rgb(120, 130, 148);
 
-fn take_line(area: &mut Rect) -> Rect {
+pub(super) fn take_line(area: &mut Rect) -> Rect {
     let line = Rect {
         height: area.height.min(1),
         ..*area
@@ -72,8 +72,7 @@ pub fn draw_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
         return;
     }
 
-    let len = app.spotify.visible_len();
-    if len == 0 {
+    if app.spotify.visible_len() == 0 {
         let (message, color) = if app.spotify.is_busy() {
             ("Loading from Spotify…", Color::Rgb(150, 161, 181))
         } else if let Some(error) = &app.spotify.error {
@@ -96,66 +95,80 @@ pub fn draw_list(frame: &mut Frame, app: &mut App, mut area: Rect) {
     }
 
     app.hitboxes.add(area, HitAction::TrackList);
-    let height = usize::from(area.height);
+    let playing = app.queue.current().map(|entry| entry.track_id);
+    let mut scroll = app.spotify.scroll;
     let selected = app.spotify.selected;
-    let scroll = app
-        .spotify
-        .scroll
+    match app.spotify.shown() {
+        Shown::Songs(list) => {
+            draw_rows(frame, area, GREEN, &list.items, selected, &mut scroll, |song| Row {
+                playing: playing == Some(song.track_id()),
+                title: &song.title,
+                artist: &song.artist,
+                end: song.duration_ms.map_or("--:--".into(), format_time_ms),
+            });
+        }
+        Shown::Playlists(list) => {
+            draw_rows(frame, area, GREEN, &list.items, selected, &mut scroll, |list| Row {
+                playing: false,
+                title: &list.title,
+                artist: "",
+                end: format!(" {} · {} tracks", list.author, list.track_count),
+            });
+        }
+    }
+    app.spotify.scroll = scroll;
+}
+
+/// A song or a list of an online tab.
+pub(super) struct Row<'a> {
+    pub playing: bool,
+    pub title: &'a str,
+    pub artist: &'a str,
+    /// The length, or whose list it is.
+    pub end: String,
+}
+
+pub(super) fn draw_rows<'a, T>(
+    frame: &mut Frame,
+    area: Rect,
+    accent: Color,
+    items: &'a [T],
+    selected: usize,
+    scroll: &mut usize,
+    row: impl Fn(&'a T) -> Row<'a>,
+) {
+    let height = usize::from(area.height);
+    *scroll = (*scroll)
         .min(selected)
         .max((selected + 1).saturating_sub(height))
-        .min(len.saturating_sub(height));
-    app.spotify.scroll = scroll;
-    let playing = app.queue.current().map(|entry| entry.track_id);
-    let row_style = |is_playing: bool, is_selected: bool| match (is_playing, is_selected) {
-        (true, _) => Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        (_, true) => Style::new().fg(GREEN).add_modifier(Modifier::BOLD),
-        _ => Style::new().fg(Color::White),
-    };
-    let marker = |is_playing: bool, is_selected: bool| match (is_playing, is_selected) {
-        (true, _) => "▶ ",
-        (_, true) => "▸ ",
-        _ => "  ",
-    };
-    let lines: Vec<Line> = match app.spotify.shown() {
-        Shown::Songs(list) => list
-            .items
-            .iter()
-            .enumerate()
-            .skip(scroll)
-            .take(height)
-            .map(|(index, song)| {
-                let is_playing = playing == Some(song.track_id());
-                let time = song.duration_ms.map_or("--:--".into(), format_time_ms);
-                let width = area.width.saturating_sub(cells(&time) + 4).max(8);
-                let (title, artist) =
-                    super::list_pane::title_and_artist(&song.title, &song.artist, width.into());
-                let style = row_style(is_playing, index == selected);
-                Line::from(vec![
-                    Span::styled(marker(is_playing, index == selected), style),
-                    Span::styled(title, style),
-                    Span::styled(artist, Style::new().fg(Color::Rgb(125, 133, 150))),
-                    Span::styled(format!(" {time}"), dim),
-                ])
-            })
-            .collect(),
-        Shown::Playlists(list) => list
-            .items
-            .iter()
-            .enumerate()
-            .skip(scroll)
-            .take(height)
-            .map(|(index, list)| {
-                let suffix = format!("  {} · {} tracks", list.author, list.track_count);
-                let width = area.width.saturating_sub(cells(&suffix) + 3).max(8);
-                let style = row_style(false, index == selected);
-                Line::from(vec![
-                    Span::styled(marker(false, index == selected), style),
-                    Span::styled(fit_cells(&list.title, width).to_owned(), style),
-                    Span::styled(suffix, dim),
-                ])
-            })
-            .collect(),
-    };
+        .min(items.len().saturating_sub(height));
+    let lines: Vec<Line> = items
+        .iter()
+        .enumerate()
+        .skip(*scroll)
+        .take(height)
+        .map(|(index, item)| {
+            let row = row(item);
+            let (marker, color) = match (row.playing, index == selected) {
+                (true, _) => ("▶ ", Color::Cyan),
+                (_, true) => ("▸ ", accent),
+                _ => ("  ", Color::White),
+            };
+            let mut style = Style::new().fg(color);
+            if color != Color::White {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            let width = area.width.saturating_sub(cells(&row.end) + 4).max(8);
+            let (title, artist) =
+                super::list_pane::title_and_artist(row.title, row.artist, width.into());
+            Line::from(vec![
+                Span::styled(marker, style),
+                Span::styled(title, style),
+                Span::styled(artist, Style::new().fg(Color::Rgb(125, 133, 150))),
+                Span::styled(format!(" {}", row.end), Style::new().fg(DIM)),
+            ])
+        })
+        .collect();
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -163,7 +176,6 @@ pub fn draw_dialog(frame: &mut Frame, app: &App, area: Rect) {
     let Some(dialog) = &app.spotify.dialog else {
         return;
     };
-    let width = area.width.saturating_sub(4).min(78);
     let text = Style::new().fg(Color::Rgb(190, 198, 212));
     let dim = Style::new().fg(Color::Rgb(130, 142, 162));
     let white = Style::new().fg(Color::White);
@@ -258,7 +270,12 @@ pub fn draw_dialog(frame: &mut Frame, app: &App, area: Rect) {
     }
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(keys, dim)));
+    draw_box(frame, area, " Spotify · experimental ", GREEN, lines);
+}
 
+/// A box in the middle, as high as its lines need.
+pub(super) fn draw_box(frame: &mut Frame, area: Rect, title: &str, accent: Color, lines: Vec<Line>) {
+    let width = area.width.saturating_sub(4).min(78);
     let inner = usize::from(width.saturating_sub(4)).max(1);
     let rows: usize = lines
         .iter()
@@ -272,8 +289,8 @@ pub fn draw_dialog(frame: &mut Frame, app: &App, area: Rect) {
         height,
     );
     let block = Block::bordered()
-        .title(" Spotify · experimental ")
-        .border_style(Style::new().fg(GREEN))
+        .title(title)
+        .border_style(Style::new().fg(accent))
         .padding(ratatui::widgets::Padding::horizontal(1));
     frame.render_widget(Clear, popup);
     frame.render_widget(

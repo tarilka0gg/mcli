@@ -1,10 +1,11 @@
 use super::App;
 use super::transport::OpenIntent;
 use crate::core::queue::{QueueEntryId, QueueSource};
-use crate::core::sc::api::ResolvedScAudio;
+use crate::core::sc::api::{NO_STREAM, ResolvedScAudio};
 use crate::core::sc::model::{ScPlaylist, ScSection, ScTrackItem, ScUser};
 use crate::core::sc::worker::{ScRequest, ScResponse};
-use crate::core::types::{Playable, RequestId, SourceTab};
+use crate::core::types::{Playable, RequestId, SourceTab, TrackSource};
+use crate::core::yt::elsewhere::{Opened, Version};
 use crate::ui::text_input::TextField;
 
 pub enum ScAuthDialog {
@@ -40,6 +41,8 @@ pub struct ScState {
     pub scroll: usize,
     pub error: Option<String>,
     pub(super) pending_resolve: Option<(RequestId, QueueEntryId, u64, OpenIntent)>,
+    /// The song that plays from YouTube, and the video it is.
+    pub(super) from_youtube: Option<(QueueEntryId, String)>,
     pub(super) session_loaded: bool,
 }
 
@@ -279,12 +282,29 @@ impl App {
         item: &ScTrackItem,
         intent: OpenIntent,
     ) {
+        let version = if self.config.locked_from_youtube {
+            Version::Any
+        } else {
+            Version::SoundCloudOnly
+        };
+        self.sc.from_youtube = None;
+        self.ask_for_sc_song(entry_id, item, version, intent);
+        self.set_status(format!("SoundCloud: loading '{}'…", item.title));
+    }
+
+    pub(super) fn ask_for_sc_song(
+        &mut self,
+        entry_id: QueueEntryId,
+        item: &ScTrackItem,
+        version: Version,
+        intent: OpenIntent,
+    ) {
         let request_id = self.alloc_req();
         self.sc.pending_resolve = Some((request_id, entry_id, self.queue.revision, intent));
-        self.set_status(format!("SoundCloud: loading '{}'…", item.title));
         let _ = self.sc_req_tx.send(ScRequest::ResolveTrack {
             request_id,
             item: item.clone(),
+            version,
         });
     }
 
@@ -489,23 +509,42 @@ impl App {
                     if entry.id != entry_id {
                         continue;
                     }
-                    match result {
-                        Ok(ResolvedScAudio::Stream { url, ext, codec }) => {
-                            let meta = item.to_stream_meta(url, ext, codec);
-                            let playable = Playable::from(&meta);
-                            self.pending_stream_meta = Some(meta);
-                            self.send_playable(&entry, playable, intent);
+                    let meta = match result {
+                        Ok(Opened::SoundCloud(ResolvedScAudio::Stream { url, ext, codec })) => {
+                            item.to_stream_meta(url, ext, codec)
                         }
-                        Ok(ResolvedScAudio::CachedFile { path, ext, codec }) => {
-                            let meta = item.to_cached_meta(path, ext, codec);
-                            let playable = Playable::from(&meta);
-                            self.pending_stream_meta = Some(meta);
-                            self.send_playable(&entry, playable, intent);
+                        Ok(Opened::SoundCloud(ResolvedScAudio::CachedFile { path, ext, codec })) => {
+                            item.to_cached_meta(path, ext, codec)
                         }
-                        Err(err) => {
-                            self.set_status(err);
+                        Ok(Opened::YouTube { song, stream, why }) => {
+                            // the name and the cover stay SoundCloud's
+                            let found = song.to_meta(stream);
+                            self.sc.from_youtube = Some((entry_id, song.id));
+                            let why = why.strip_prefix(NO_STREAM).unwrap_or(&why);
+                            self.set_status(format!(
+                                "From YouTube: {} — {} · y: another version · SoundCloud{why}",
+                                song.artist, song.title
+                            ));
+                            let mut meta = item.to_stream_meta(String::new(), found.container, found.codec);
+                            if let (
+                                TrackSource::HttpVod { url, headers, .. },
+                                TrackSource::HttpVod { url: address, headers: with, .. },
+                            ) = (&mut meta.source, found.source)
+                            {
+                                (*url, *headers) = (address, with);
+                            }
+                            meta.bitrate_kbps = found.bitrate_kbps;
+                            meta.duration_ms = found.duration_ms.or(meta.duration_ms);
+                            meta
                         }
-                    }
+                        Err(message) => {
+                            self.song_has_no_sound(message);
+                            continue;
+                        }
+                    };
+                    let playable = Playable::from(&meta);
+                    self.pending_stream_meta = Some(meta);
+                    self.send_playable(&entry, playable, intent);
                 }
             }
         }

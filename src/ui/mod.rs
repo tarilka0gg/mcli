@@ -15,6 +15,7 @@ mod sc_view;
 pub mod settings;
 mod shm_image;
 mod spotify_view;
+mod youtube_view;
 pub mod terminal_graphics;
 pub mod text_input;
 pub mod zen_view;
@@ -101,6 +102,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         sc_view::draw_sc_auth_dialog(frame, app, area);
     } else if app.spotify.dialog.is_some() {
         spotify_view::draw_dialog(frame, app, area);
+    } else if app.yt.dialog.is_some() {
+        youtube_view::draw_dialog(frame, app, area);
     } else if app.show_folder_picker {
         draw_folder_picker(frame, app, area);
     } else if let Some(dialog) = &app.lyrics_attachment {
@@ -108,7 +111,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else if app.show_settings {
         settings::draw_settings_overlay(frame, app, area);
     } else if app.show_help {
-        draw_help_overlay(frame, area, app.spotify.account.is_some());
+        draw_help_overlay(frame, area, &app.tabs());
     } else if app.playlists.screen.is_some() {
         playlists::draw(frame, app, area);
     }
@@ -119,20 +122,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
 fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let dim = Style::new().fg(Color::Rgb(150, 161, 181));
-    let tabs = [
-        (SourceTab::Local, "1 local", 0),
-        (SourceTab::SoundCloud, "2 soundcloud", 14),
-        (SourceTab::Spotify, "3 spotify", 28),
-    ];
-    let shown = if app.spotify.account.is_some() { 3 } else { 2 };
-    for (tab, label, offset) in tabs.into_iter().take(shown) {
-        let rect = Rect::new(
-            area.x.saturating_add(offset),
-            area.y,
-            icons::cells(label),
-            1,
-        )
-        .intersection(area);
+    // Where the tabs start, and after them the button for playlists.
+    const STARTS: [u16; 5] = [0, 14, 28, 40, 52];
+    let tabs = app.tabs();
+    let after = STARTS[tabs.len().max(3)];
+    for (index, tab) in tabs.into_iter().enumerate() {
+        let label = format!("{} {}", index + 1, tab_name(tab).to_lowercase());
+        let width = icons::cells(&label);
+        let start = area.x.saturating_add(STARTS[index]);
+        let rect = Rect::new(start, area.y, width, 1).intersection(area);
         let style = if app.active_tab == tab {
             Style::new()
                 .fg(Color::White)
@@ -151,9 +149,11 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::SoundCloud => app.sc.visible_len().to_string(),
         SourceTab::Spotify if app.spotify.is_busy() => "Loading…".into(),
         SourceTab::Spotify => app.spotify.visible_len().to_string(),
+        SourceTab::YouTube if app.yt.is_busy() => "Loading…".into(),
+        SourceTab::YouTube => app.yt.visible_len().to_string(),
     };
     let width = icons::cells(&count);
-    if area.width >= 40_u16.saturating_add(width) {
+    if area.width >= after.saturating_add(width) {
         let rect = Rect::new(area.right() - width, area.y, width, area.height);
         frame.render_widget(Paragraph::new(count).style(dim), rect);
     }
@@ -163,8 +163,8 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         "F7 playlists"
     };
     let label_width = icons::cells(label);
-    if area.width >= 42 + label_width + width {
-        let rect = Rect::new(area.x + 40, area.y, label_width, 1);
+    if area.width >= after + 2 + label_width + width {
+        let rect = Rect::new(area.x + after, area.y, label_width, 1);
         frame.render_widget(Paragraph::new(label).style(dim), rect);
         app.hitboxes
             .add(rect, HitAction::Playlists(playlists::Action::Toggle));
@@ -237,7 +237,17 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(text), area);
 }
 
-fn draw_help_overlay(frame: &mut Frame, area: Rect, spotify: bool) {
+fn tab_name(tab: SourceTab) -> &'static str {
+    match tab {
+        SourceTab::Local => "Local",
+        SourceTab::SoundCloud => "SoundCloud",
+        SourceTab::Spotify => "Spotify",
+        SourceTab::YouTube => "YouTube",
+    }
+}
+
+fn draw_help_overlay(frame: &mut Frame, area: Rect, tabs: &[SourceTab]) {
+    let names: Vec<_> = tabs.iter().map(|tab| tab_name(*tab)).collect();
     let popup = centered_rect(64, 68, area);
     frame.render_widget(Clear, popup);
     let rule = "─".repeat(popup.width as usize);
@@ -251,11 +261,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, spotify: bool) {
         Line::from(Span::styled("  mcli — controls", key)),
         Line::from(Span::styled(&rule, dim)),
         Line::from(""),
-        Line::from(if spotify {
-            "  1–3               local / SoundCloud / Spotify"
-        } else {
-            "  1–2               local / SoundCloud"
-        }),
+        Line::from(format!("  1–{}               {}", names.len(), names.join(" / "))),
         Line::from("  enter / 2×click   play the selected track"),
         Line::from("  space             pause / resume"),
         Line::from("  ← / →             seek −10s / +10s (or click the bar)"),
@@ -277,11 +283,8 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, spotify: bool) {
         Line::from("  u                 move the song to the top, here and on SoundCloud"),
         Line::from("  del / ctrl+del    delete the song here / from SoundCloud too"),
         Line::from("  d                 on SoundCloud: download likes and playlists"),
-        Line::from(if spotify {
-            "  shift+l           SoundCloud or Spotify login / account"
-        } else {
-            "  shift+l           SoundCloud login / account"
-        }),
+        Line::from("  y                 another version of a song played from YouTube"),
+        Line::from(format!("  shift+l           {} login / account", names[1..].join(" or "))),
         #[cfg(windows)]
         Line::from("  o                 settings (DAC select / WASAPI Shared & Exclusive)"),
         #[cfg(target_os = "linux")]

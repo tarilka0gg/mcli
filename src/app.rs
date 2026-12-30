@@ -5,10 +5,12 @@ pub mod sc;
 mod songs;
 pub mod spotify;
 mod transport;
+pub mod youtube;
 
 use self::local::{LocalRow, LocalState};
 use self::sc::ScState;
 use self::spotify::SpotifyState;
+use self::youtube::YtState;
 use self::transport::Transport;
 use crate::config::{
     AppConfig, LibraryOrigin, StartupLibrary, library_cache_path, load_config, normalize_roots,
@@ -112,6 +114,7 @@ pub struct App {
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
     pub spotify: SpotifyState,
+    pub yt: YtState,
     savers: crate::core::autosave::Savers,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
     pending_stream_meta: Option<TrackMeta>,
@@ -153,7 +156,13 @@ impl App {
     pub fn new(cli_paths: Vec<PathBuf>, terminal_compatibility: bool) -> Result<Self, String> {
         let (mut config, config_error) = load_config();
         let spotify_account = SpotifyState::saved_account(&crate::config::app_data_dir());
-        if config.active_tab == SourceTab::Spotify && spotify_account.is_none() {
+        let yt_account = YtState::saved_account(&crate::config::app_data_dir());
+        let signed_out = match config.active_tab {
+            SourceTab::Spotify => spotify_account.is_none(),
+            SourceTab::YouTube => yt_account.is_none(),
+            SourceTab::Local | SourceTab::SoundCloud => false,
+        };
+        if signed_out {
             config.active_tab = SourceTab::Local;
         }
         let (startup_tx, library_startup) = crossbeam_channel::bounded(1);
@@ -196,6 +205,7 @@ impl App {
             .cmd_tx
             .send(AudioCommand::SetEqualizer(app.config.equalizer));
         app.spotify.account = spotify_account;
+        app.yt.account = yt_account;
         app.refresh_discord();
         app.terminal_compatibility = terminal_compatibility;
         app.library_startup = library_startup;
@@ -263,6 +273,7 @@ impl App {
             sc_req_tx,
             sc_res_rx,
             spotify: SpotifyState::new(crate::config::app_data_dir()),
+            yt: YtState::new(crate::config::app_data_dir()),
             savers: crate::core::autosave::spawn_savers(crate::config::app_data_dir()),
             config,
             config_save_error: None,
@@ -438,9 +449,11 @@ impl App {
         }
         self.poll_sc();
         self.poll_spotify();
+        self.poll_youtube();
         self.poll_playlist_import();
         self.snapshot = self.player_snapshot();
         self.refresh_pause_request();
+        self.follow_song();
         let mut refresh_library = false;
         while let Ok(event) = self.savers.events.try_recv() {
             match event {
@@ -676,6 +689,20 @@ impl App {
                     None => self.set_status("The playing track is not in this list"),
                 }
             }
+            QueueSource::YouTube(song) => {
+                self.switch_tab(SourceTab::YouTube);
+                self.show_split();
+                let index = match self.yt.shown() {
+                    youtube::YtShown::Songs(list) => {
+                        list.items.iter().position(|other| other.id == song.id)
+                    }
+                    youtube::YtShown::Playlists(_) => None,
+                };
+                match index {
+                    Some(index) => self.yt.selected = index,
+                    None => self.set_status("The playing track is not in this list"),
+                }
+            }
             QueueSource::Local | QueueSource::ImportedLocal(_) => {
                 self.switch_tab(SourceTab::Local);
                 self.show_split();
@@ -862,6 +889,7 @@ impl App {
             || self.show_help
             || self.sc.auth_dialog.is_some()
             || self.spotify.dialog.is_some()
+            || self.yt.dialog.is_some()
             || self.playlists.screen.is_some()
             || self.lyrics_attachment.is_some()
     }
@@ -982,6 +1010,7 @@ impl App {
             SourceTab::Local => self.local.search(),
             SourceTab::SoundCloud => &self.sc.search,
             SourceTab::Spotify => &self.spotify.search,
+            SourceTab::YouTube => &self.yt.search,
         }
     }
 
@@ -990,12 +1019,31 @@ impl App {
             SourceTab::Local => self.local.search_mut(),
             SourceTab::SoundCloud => &mut self.sc.search,
             SourceTab::Spotify => &mut self.spotify.search,
+            SourceTab::YouTube => &mut self.yt.search,
+        }
+    }
+
+    /// The tabs there are, in the order of their number keys.
+    pub fn tabs(&self) -> Vec<SourceTab> {
+        let mut tabs = vec![SourceTab::Local, SourceTab::SoundCloud];
+        if self.spotify.account.is_some() {
+            tabs.push(SourceTab::Spotify);
+        }
+        if self.yt.account.is_some() {
+            tabs.push(SourceTab::YouTube);
+        }
+        tabs
+    }
+
+    /// The tab of a number key, counted from 0.
+    pub fn switch_to_tab_number(&mut self, index: usize) {
+        if let Some(tab) = self.tabs().get(index) {
+            self.switch_tab(*tab);
         }
     }
 
     pub fn switch_tab(&mut self, tab: SourceTab) {
-        let hidden = tab == SourceTab::Spotify && self.spotify.account.is_none();
-        if self.active_tab == tab || hidden {
+        if self.active_tab == tab || !self.tabs().contains(&tab) {
             return;
         }
         self.hitboxes.invalidate();
@@ -1012,6 +1060,7 @@ impl App {
             SourceTab::Local => {}
             SourceTab::SoundCloud => self.init_sc_tab(),
             SourceTab::Spotify => self.load_spotify_section(),
+            SourceTab::YouTube => self.load_youtube_section(),
         }
     }
 
@@ -1021,6 +1070,7 @@ impl App {
             SourceTab::Local => self.play_selected(),
             SourceTab::SoundCloud => self.submit_sc_search(),
             SourceTab::Spotify => self.submit_spotify_search(),
+            SourceTab::YouTube => self.submit_youtube_search(),
         }
     }
 
@@ -1043,7 +1093,7 @@ impl App {
         self.submit_search();
         self.play_found = match tab {
             _ if !play => None,
-            SourceTab::Spotify => self.spotify.found.request(),
+            SourceTab::Spotify => self.spotify.found.asked(),
             _ => self.sc.search_req,
         };
     }
@@ -1053,6 +1103,7 @@ impl App {
             SourceTab::Local => self.play_selected(),
             SourceTab::SoundCloud => self.sc_activate(),
             SourceTab::Spotify => self.spotify_activate(),
+            SourceTab::YouTube => self.youtube_activate(),
         }
     }
 
@@ -1064,6 +1115,16 @@ impl App {
             .or(self.local.download_dir.as_ref())
             .cloned()
             .unwrap_or_else(|| crate::config::app_data_dir().join("downloads"))
+    }
+
+    pub fn toggle_locked_from_youtube(&mut self) {
+        self.config.locked_from_youtube = !self.config.locked_from_youtube;
+        self.persist_config();
+        self.set_status(if self.config.locked_from_youtube {
+            "Songs SoundCloud does not play here are looked for on YouTube"
+        } else {
+            "Songs SoundCloud does not play here stay silent"
+        });
     }
 
     pub fn toggle_auto_save(&mut self) {
@@ -1211,6 +1272,7 @@ impl App {
             SourceTab::Local => self.move_selection(delta),
             SourceTab::SoundCloud => self.move_sc_selection(delta),
             SourceTab::Spotify => self.move_spotify_selection(delta),
+            SourceTab::YouTube => self.move_youtube_selection(delta),
         }
     }
 
@@ -1235,6 +1297,13 @@ impl App {
                 if idx < self.spotify.visible_len() {
                     self.spotify.selected = idx;
                     self.spotify_activate();
+                }
+            }
+            SourceTab::YouTube => {
+                let idx = self.yt.scroll + row;
+                if idx < self.yt.visible_len() {
+                    self.yt.selected = idx;
+                    self.youtube_activate();
                 }
             }
         }

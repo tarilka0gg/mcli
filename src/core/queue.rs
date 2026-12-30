@@ -1,5 +1,6 @@
 use crate::core::sc::model::ScTrackItem;
 use crate::core::spotify::model::SpTrack;
+use crate::core::yt::model::YtTrack;
 use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta};
 use rand::Rng;
 use rand::seq::SliceRandom;
@@ -21,6 +22,7 @@ pub enum QueueSource {
     ImportedLocal(Arc<TrackMeta>),
     SoundCloud(ScTrackItem),
     Spotify(SpTrack),
+    YouTube(YtTrack),
 }
 
 #[derive(Clone, Debug)]

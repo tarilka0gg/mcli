@@ -330,8 +330,9 @@ pub enum SourceTab {
     #[default]
     Local,
     SoundCloud,
-    /// Only shown while signed in.
+    /// Only shown while signed in, as the next.
     Spotify,
+    YouTube,
 }
 
 /// What plays Spotify songs.

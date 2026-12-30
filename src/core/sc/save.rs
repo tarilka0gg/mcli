@@ -280,6 +280,7 @@ mod tests {
             duration_ms: None,
             artwork_url: None,
             permalink_url: None,
+            locked: false,
         }
     }
 
