@@ -28,6 +28,9 @@ pub enum Command {
     },
     #[cfg(target_os = "linux")]
     SetVolume(u8),
+    /// Look songs up in Spotify (once signed in) or SoundCloud, and play the first one found.
+    #[cfg(target_os = "linux")]
+    Search { query: String, play: bool },
     #[cfg_attr(not(windows), allow(dead_code))]
     ToggleWindowVisibility,
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]

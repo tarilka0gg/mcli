@@ -76,6 +76,8 @@ impl App {
             } => self.seek_for_media(&track_id, position_ms),
             #[cfg(target_os = "linux")]
             Command::SetVolume(percent) => self.set_volume(f32::from(percent) / 100.0),
+            #[cfg(target_os = "linux")]
+            Command::Search { query, play } => self.search_songs(&query, play),
             Command::ToggleWindowVisibility => return Some(WindowAction::Toggle),
             Command::ShowWindow => return Some(WindowAction::Show),
             Command::Quit => self.should_quit = true,

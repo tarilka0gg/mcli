@@ -137,6 +137,8 @@ pub struct App {
     pub audio_output_error: Option<String>,
     pub background_diagnostics: Vec<String>,
     media_seek_serial: u64,
+    /// The search whose first song is to be played.
+    play_found: Option<RequestId>,
     #[cfg(windows)]
     pub tray_toggle_requested: bool,
     pub hitboxes: HitboxRegistry,
@@ -315,6 +317,7 @@ impl App {
             audio_output_error: None,
             background_diagnostics: Vec::new(),
             media_seek_serial: 0,
+            play_found: None,
             #[cfg(windows)]
             tray_toggle_requested: false,
             hitboxes: HitboxRegistry::default(),
@@ -1019,6 +1022,30 @@ impl App {
             SourceTab::SoundCloud => self.submit_sc_search(),
             SourceTab::Spotify => self.submit_spotify_search(),
         }
+    }
+
+    /// A search asked for from outside, in Spotify once signed in, else in SoundCloud.
+    #[cfg(target_os = "linux")]
+    pub fn search_songs(&mut self, query: &str, play: bool) {
+        use crate::core::sc::model::ScSection;
+        let tab = if self.spotify.account.is_some() {
+            self.spotify.section = ScSection::Search;
+            SourceTab::Spotify
+        } else {
+            self.sc.section = ScSection::Search;
+            SourceTab::SoundCloud
+        };
+        self.switch_tab(tab);
+        if !play {
+            self.show_split();
+        }
+        self.search_field_mut().set(query);
+        self.submit_search();
+        self.play_found = match tab {
+            _ if !play => None,
+            SourceTab::Spotify => self.spotify.found.request(),
+            _ => self.sc.search_req,
+        };
     }
 
     pub fn play_current_tab_selection(&mut self) {

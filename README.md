@@ -129,6 +129,13 @@ music ~/Music    # a specific folder
 
 Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
 
+Launchers and scripts can search the same way (Linux), in Spotify once signed in, else in SoundCloud:
+
+```sh
+playerctl --player=music_cli open 'mcli:search?q=nujabes'          # shows what is found
+playerctl --player=music_cli open 'mcli:play?q=nujabes%20feather'  # and plays the first song
+```
+
 ## SoundCloud login
 
 SoundCloud's web login is two cookies: `oauth_token`, which lasts 24 hours, and `oauth_refresh_token`, which buys a new one. mcli keeps both and renews the token itself, so you log in once.

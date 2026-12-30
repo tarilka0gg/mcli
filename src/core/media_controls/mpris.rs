@@ -121,7 +121,7 @@ impl Root {
 
     #[zbus(property)]
     fn supported_uri_schemes(&self) -> Vec<&str> {
-        vec![]
+        vec!["mcli"]
     }
 
     #[zbus(property)]
@@ -186,10 +186,13 @@ impl Player {
         }
     }
 
-    fn open_uri(&self, _uri: &str) -> fdo::Result<()> {
-        Err(fdo::Error::NotSupported(
-            "Opening URIs via MPRIS is unavailable".into(),
-        ))
+    /// `mcli:search?q=words` shows what is found, `mcli:play?q=words` also plays the first song.
+    fn open_uri(&self, uri: &str) -> fdo::Result<()> {
+        let command = search_command(uri).ok_or_else(|| {
+            fdo::Error::NotSupported("Only mcli:search?q= and mcli:play?q= can be opened".into())
+        })?;
+        self.events.send(command);
+        Ok(())
     }
 
     #[zbus(signal)]
@@ -284,6 +287,18 @@ impl Player {
         ));
         Ok(())
     }
+}
+
+fn search_command(uri: &str) -> Option<Command> {
+    let uri = url::Url::parse(uri).ok().filter(|uri| uri.scheme() == "mcli")?;
+    let play = match uri.path() {
+        "search" => false,
+        "play" => true,
+        _ => return None,
+    };
+    let (_, query) = uri.query_pairs().find(|(key, _)| key == "q")?;
+    let query: String = query.chars().filter(|c| !c.is_control()).take(300).collect();
+    (!query.trim().is_empty()).then_some(Command::Search { query, play })
 }
 
 fn micros(ms: u64) -> i64 {
@@ -408,6 +423,24 @@ mod tests {
         player.set_position(ObjectPath::try_from(id).unwrap(), 500_000);
         player.seek(500_000);
         assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn only_mclis_own_links_become_searches() {
+        let search = |query: &str, play| {
+            Some(Command::Search {
+                query: query.into(),
+                play,
+            })
+        };
+        assert_eq!(
+            search_command("mcli:play?q=a%26b%20%D0%BF"),
+            search("a&b \u{43f}", true)
+        );
+        assert_eq!(search_command("mcli:search?q=a%1Bb"), search("ab", false));
+        for uri in ["mcli:play", "mcli:play?q=%20", "mcli:quit?q=a", "file:///a?q=a", "a"] {
+            assert_eq!(search_command(uri), None, "{uri}");
+        }
     }
 
     #[test]
