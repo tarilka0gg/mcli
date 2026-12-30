@@ -8,7 +8,7 @@ pkgdesc='Hi-Res terminal audio player with visualizations, lyrics, and streaming
 arch=('x86_64')
 url='https://github.com/noobsera13-hash/music-cli'
 license=('MIT')
-depends=('alsa-lib' 'gcc-libs' 'glibc')
+depends=('alsa-lib' 'glibc' 'libgcc')
 makedepends=('cargo' 'pkgconf')
 optdepends=('yt-dlp: YouTube Music streaming and track downloads')
 # ring compiles C code with GCC, while Rust links the result with LLD.
