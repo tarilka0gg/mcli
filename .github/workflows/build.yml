@@ -13,7 +13,8 @@ permissions:
 jobs:
   build-linux-x64:
     name: Linux (x86_64)
-    runs-on: ubuntu-latest
+    # not newer than the glibc the release archive asks for
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Install ALSA development libraries
