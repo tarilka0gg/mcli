@@ -1146,7 +1146,11 @@ impl App {
     }
 
     pub fn open_settings(&mut self) {
-        self.audio_devices = list_output_devices();
+        // Windows keeps what the first thread that asks has made, and the thread
+        // of a test does not live on: the next one crashes
+        if !cfg!(test) {
+            self.audio_devices = list_output_devices();
+        }
         self.audio_devices.sort();
         self.audio_devices.dedup();
         self.show_settings = true;
