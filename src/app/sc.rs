@@ -391,6 +391,12 @@ impl App {
                             self.set_status(err);
                         }
                     }
+                    if self.play_found == Some(request_id) {
+                        self.play_found = None;
+                        if self.sc.error.is_none() && self.sc.section == ScSection::Search {
+                            self.sc_activate();
+                        }
+                    }
                 }
                 ScResponse::LikesResults { request_id, result } => {
                     if self.sc.likes_req != Some(request_id) {

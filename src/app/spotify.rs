@@ -58,6 +58,11 @@ impl<T> Default for SpList<T> {
 }
 
 impl<T> SpList<T> {
+    #[cfg(target_os = "linux")]
+    pub(super) fn request(&self) -> Option<RequestId> {
+        self.request
+    }
+
     fn begin(&mut self, request: RequestId) {
         self.busy = true;
         self.loaded = false;
@@ -622,6 +627,12 @@ impl App {
                     if let Some(error) = error {
                         self.spotify_page_came(error);
                     }
+                    if self.play_found == Some(request_id) {
+                        self.play_found = None;
+                        if self.spotify.section == ScSection::Search {
+                            self.spotify_activate();
+                        }
+                    }
                 }
                 SpResponse::Playlists { request_id, page } => {
                     if self.spotify.playlists.request == Some(request_id) {
@@ -964,6 +975,35 @@ mod tests {
         );
         rig.press(KeyCode::Delete);
         assert!(rig.screen().contains("in the Spotify app"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_search_from_outside_plays_the_first_song_only_when_asked_to() {
+        use crate::core::media_controls::Command as Media;
+        let mut rig = Rig::signed_in(AppConfig::default());
+        for play in [false, true] {
+            rig.app.media_command(Media::Search {
+                query: "words".into(),
+                play,
+            });
+            assert_eq!(rig.app.active_tab, SourceTab::Spotify);
+            let Ok(SpRequest::Search {
+                request_id, query, ..
+            }) = rig.requests.try_recv()
+            else {
+                panic!("the words are looked up");
+            };
+            assert_eq!(query, "words");
+            let page = Answer {
+                first: true,
+                last: true,
+                result: Ok(vec![song("one"), song("two")]),
+            };
+            rig.answer(SpResponse::Songs { request_id, page });
+            assert!(rig.screen().contains("Song two"));
+            assert_eq!(rig.app.queue.current().is_some(), play);
+        }
     }
 
     #[test]
