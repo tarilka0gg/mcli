@@ -132,14 +132,15 @@ struct Player {
     listens: bool,
 }
 
-/// The players of this user, without this process.
+/// The players of this user, without this process and the one that started it
+/// (`--update`, still the version before).
 fn players() -> Vec<Player> {
-    let own = std::process::id();
+    let own = [std::process::id(), std::os::unix::process::parent_id()];
     let user = getuid().as_raw();
     let find = |entry: fs::DirEntry| {
         let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
         let dir = entry.path();
-        if pid == own || entry.metadata().ok()?.uid() != user {
+        if own.contains(&pid) || entry.metadata().ok()?.uid() != user {
             return None;
         }
         let name = fs::read_to_string(dir.join("comm")).ok()?;
