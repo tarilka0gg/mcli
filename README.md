@@ -53,8 +53,8 @@ The command is `music`.
 For Linux there are archives with `music`, the `ffmpeg` it uses and its Spotify helper, on the [releases page](https://github.com/tarilka0gg/mcli/releases/latest): `linux-x86_64` for any 64-bit Intel or AMD processor, `linux-aarch64` for 64-bit ARM.
 
 ```sh
-tar xf music-1.6.0-linux-x86_64.tar.xz
-music-1.6.0-linux-x86_64/install.sh      # copies to ~/.local/share/mcli, links ~/.local/bin/music
+tar xf music-1.6.1-linux-x86_64.tar.xz
+music-1.6.1-linux-x86_64/install.sh      # copies to ~/.local/share/mcli, links ~/.local/bin/music
 ```
 
 It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) and the ALSA library.
