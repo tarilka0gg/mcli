@@ -80,6 +80,22 @@ impl ScState {
         }
     }
 
+    /// The song under the cursor, to find it again in a changed list.
+    pub(super) fn selected_song(&self) -> Option<String> {
+        Some(self.current_tracks()?.get(self.selected)?.id.clone())
+    }
+
+    pub(super) fn select_song(&mut self, id: Option<String>) {
+        if let Some(id) = id
+            && let Some(at) = self
+                .current_tracks()
+                .and_then(|tracks| tracks.iter().position(|track| track.id == id))
+        {
+            self.selected = at;
+        }
+        self.clamp_selection();
+    }
+
     pub fn clamp_selection(&mut self) {
         let len = self.visible_len();
         if len == 0 {
@@ -427,9 +443,10 @@ impl App {
                         Ok(tracks) => {
                             self.sc.error = None;
                             self.sc.likes_loaded = true;
+                            let selected = self.sc.selected_song();
                             self.sc.likes_tracks = tracks;
                             self.order_sc_lists();
-                            self.sc.clamp_selection();
+                            self.sc.select_song(selected);
                         }
                         Err(err) => {
                             self.sc.error = Some(err.clone());

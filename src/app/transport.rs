@@ -126,6 +126,7 @@ impl App {
             return;
         };
         self.save_played(&entry.source);
+        self.select_playing();
         self.pending_stream_meta = None;
         let intent = OpenIntent {
             autoplay: true,
@@ -133,7 +134,6 @@ impl App {
         };
         match &entry.source {
             QueueSource::Local | QueueSource::ImportedLocal(_) => {
-                self.select_track_in_list(entry.track_id);
                 if let Some(playable) = self.queued_local(&entry).map(Playable::from) {
                     self.send_playable(&entry, playable, intent);
                 }
@@ -405,7 +405,7 @@ impl App {
         self.transport.opened_entry = Some(entry.id);
         self.queue.move_to(pos);
         self.transport.primed = None;
-        self.select_track_in_list(track_id);
+        self.select_playing();
         true
     }
 

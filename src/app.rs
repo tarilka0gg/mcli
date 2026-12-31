@@ -621,7 +621,9 @@ impl App {
         }
     }
 
-    pub fn select_track_in_list(&mut self, id: TrackId) {
+    /// The cursor goes to this local track, or else to another copy of the
+    /// song. `false`: it is not in the list shown.
+    fn select_track_in_list(&mut self, id: TrackId) -> bool {
         let selected = if let Some(slot) = self.queue.original_slot_for_local(&self.visible_ids)
             && self.visible_ids.get(slot) == Some(&id)
         {
@@ -638,10 +640,79 @@ impl App {
         {
             Some(self.selected_idx)
         } else {
-            self.local_rows.iter().position(|row| row.track == Some(id))
+            self.local_rows
+                .iter()
+                .position(|row| row.track == Some(id))
+                .or_else(|| self.row_of_song(&self.local_rows, id))
         };
         if let Some(idx) = selected {
             self.selected_idx = idx;
+        }
+        selected.is_some()
+    }
+
+    /// The row with a copy of this song: only one of its files is listed.
+    fn row_of_song(&self, rows: &[LocalRow], id: TrackId) -> Option<usize> {
+        use crate::core::marks::song_key;
+        let key = song_key(self.local_track(id)?);
+        rows.iter().position(|row| {
+            row.track
+                .and_then(|id| self.local_track(id))
+                .is_some_and(|track| song_key(track) == key)
+        })
+    }
+
+    /// The cursor goes to the song that plays, in the list of its tab as it is
+    /// shown now. `false`: it is not in there.
+    fn select_playing(&mut self) -> bool {
+        use crate::core::queue::QueueSource;
+        /// (a list may have a song twice: not away from the one selected)
+        fn select<T>(items: &[T], selected: &mut usize, playing: impl Fn(&T) -> bool) -> bool {
+            if items.get(*selected).is_some_and(&playing) {
+                return true;
+            }
+            let found = items.iter().position(playing);
+            *selected = found.unwrap_or(*selected);
+            found.is_some()
+        }
+        let Some(entry) = self.queue.current().cloned() else {
+            return false;
+        };
+        self.hitboxes.invalidate();
+        match entry.source {
+            QueueSource::Local | QueueSource::ImportedLocal(_) => {
+                self.select_track_in_list(entry.track_id)
+            }
+            QueueSource::SoundCloud(item) => {
+                let mut selected = self.sc.selected;
+                let found = self.sc.current_tracks().is_some_and(|tracks| {
+                    select(tracks, &mut selected, |track| track.id == item.id)
+                });
+                self.sc.selected = selected;
+                found
+            }
+            QueueSource::Spotify(song) => {
+                let mut selected = self.spotify.selected;
+                let found = match self.spotify.shown() {
+                    spotify::Shown::Songs(list) => {
+                        select(&list.items, &mut selected, |other| other.id == song.id)
+                    }
+                    spotify::Shown::Playlists(_) => false,
+                };
+                self.spotify.selected = selected;
+                found
+            }
+            QueueSource::YouTube(song) => {
+                let mut selected = self.yt.selected;
+                let found = match self.yt.shown() {
+                    youtube::YtShown::Songs(list) => {
+                        select(&list.items, &mut selected, |other| other.id == song.id)
+                    }
+                    youtube::YtShown::Playlists(_) => false,
+                };
+                self.yt.selected = selected;
+                found
+            }
         }
     }
 
@@ -649,61 +720,26 @@ impl App {
     /// browsing or a search has wandered off to.
     pub fn go_to_playing(&mut self) {
         use crate::core::queue::QueueSource;
-        let Some(entry) = self.queue.current().cloned() else {
-            self.set_status("Nothing is playing");
-            return;
+        let tab = match self.queue.current().map(|entry| &entry.source) {
+            None => {
+                self.set_status("Nothing is playing");
+                return;
+            }
+            Some(QueueSource::Local | QueueSource::ImportedLocal(_)) => SourceTab::Local,
+            Some(QueueSource::SoundCloud(_)) => SourceTab::SoundCloud,
+            Some(QueueSource::Spotify(_)) => SourceTab::Spotify,
+            Some(QueueSource::YouTube(_)) => SourceTab::YouTube,
         };
-        self.hitboxes.invalidate();
-        match entry.source {
-            QueueSource::SoundCloud(item) => {
-                self.switch_tab(SourceTab::SoundCloud);
-                self.show_split();
-                match self
-                    .sc
-                    .current_tracks()
-                    .and_then(|tracks| tracks.iter().position(|track| track.id == item.id))
-                {
-                    Some(index) => self.sc.selected = index,
-                    None => self.set_status("The playing track is not in this list"),
-                }
-            }
-            QueueSource::Spotify(song) => {
-                self.switch_tab(SourceTab::Spotify);
-                self.show_split();
-                let index = match self.spotify.shown() {
-                    spotify::Shown::Songs(list) => {
-                        list.items.iter().position(|other| other.id == song.id)
-                    }
-                    spotify::Shown::Playlists(_) => None,
-                };
-                match index {
-                    Some(index) => self.spotify.selected = index,
-                    None => self.set_status("The playing track is not in this list"),
-                }
-            }
-            QueueSource::YouTube(song) => {
-                self.switch_tab(SourceTab::YouTube);
-                self.show_split();
-                let index = match self.yt.shown() {
-                    youtube::YtShown::Songs(list) => {
-                        list.items.iter().position(|other| other.id == song.id)
-                    }
-                    youtube::YtShown::Playlists(_) => None,
-                };
-                match index {
-                    Some(index) => self.yt.selected = index,
-                    None => self.set_status("The playing track is not in this list"),
-                }
-            }
-            QueueSource::Local | QueueSource::ImportedLocal(_) => {
-                self.switch_tab(SourceTab::Local);
-                self.show_split();
-                let id = entry.track_id;
-                if !self.local_rows.iter().any(|row| row.track == Some(id)) {
-                    self.show_all_tracks();
-                }
-                self.select_track_in_list(id);
-            }
+        self.switch_tab(tab);
+        self.show_split();
+        if self.select_playing() {
+            return;
+        }
+        if tab == SourceTab::Local {
+            self.show_all_tracks();
+            self.select_playing();
+        } else {
+            self.set_status("The playing track is not in this list");
         }
     }
 

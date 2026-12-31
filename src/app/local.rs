@@ -368,7 +368,7 @@ impl App {
         let selection = self
             .local_rows
             .get(self.selected_idx)
-            .map(|row| row.key.clone());
+            .map(|row| (row.key.clone(), row.track));
         let index = &self.local.index;
         let mut rows = Vec::new();
         let location = self.local.location().cloned();
@@ -522,7 +522,11 @@ impl App {
         }
         self.visible_ids = rows.iter().filter_map(|row| row.track).collect();
         self.selected_idx = selection
-            .and_then(|key| rows.iter().position(|row| row.key == key))
+            .and_then(|(key, track)| {
+                rows.iter()
+                    .position(|row| row.key == key)
+                    .or_else(|| self.row_of_song(&rows, track?))
+            })
             .unwrap_or_else(|| self.selected_idx.min(rows.len().saturating_sub(1)));
         self.local_rows = rows;
     }

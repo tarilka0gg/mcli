@@ -225,9 +225,7 @@ impl App {
                 .and_then(|next| self.queue.entry(next))
                 .is_some_and(|next| !is_gone(next))
         {
-            let selected = self.selected_idx;
             self.next_track();
-            self.selected_idx = selected;
         }
         self.revoke_prime();
         self.queue.forget(is_gone);
@@ -242,9 +240,9 @@ impl App {
         if !self.scanning && let Some(path) = &self.local.cache_path {
             crate::core::library::save_cache_at(path, self.tracks_by_id.values().cloned());
         }
-        let selected = self.selected_idx;
+        // The cursor stays on its song, which is the one that plays now if that
+        // was the one deleted, or on the row that takes the place of its own.
         self.reindex_library();
-        self.selected_idx = selected.min(self.local_rows.len().saturating_sub(1));
     }
 
     /// `u`: the song goes to the top of the local lists and of its SoundCloud
@@ -364,6 +362,7 @@ impl App {
                 (SongEdit::Top { .. }, None) => false,
             }
         };
+        let selected = self.sc.selected_song();
         for place in &places {
             match place {
                 Place::Likes if self.sc.likes_loaded => {
@@ -386,7 +385,7 @@ impl App {
                 }
             }
         }
-        self.sc.clamp_selection();
+        self.sc.select_song(selected);
         self.hitboxes.invalidate();
         let on_top_here = matches!(edit, SongEdit::Top { .. })
             && self.marks.rank(&sc_key(&id)).is_some();
@@ -558,5 +557,98 @@ mod tests {
         assert_eq!(ids(&app), ["9", "3", "2"]);
         app.song_edited("2".into(), "2".into(), None, remove, vec![], Err("offline".into()));
         assert_eq!(ids(&app), ["9", "3", "2"], "nothing changed there, nothing here");
+    }
+
+    fn sc_item(id: &str) -> ScTrackItem {
+        ScTrackItem {
+            id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            duration_ms: None,
+            artwork_url: None,
+            permalink_url: None,
+            locked: false,
+        }
+    }
+
+    fn selected_track(app: &App) -> Option<TrackId> {
+        app.local_rows.get(app.selected_idx)?.track
+    }
+
+    #[test]
+    fn after_deleting_the_playing_song_the_cursor_is_on_the_next_one() {
+        // shuffled: the next song is anywhere in the list
+        let names: Vec<String> = (0..30).map(|n| format!("{n:02}.mp3")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let fixture = TestLibrary::new();
+        let (mut app, _requests) = app(&fixture, &names);
+        app.config.shuffle = true;
+        app.start_local_queue(app.visible_ids.clone(), Some(10));
+        for _ in 0..20 {
+            app.snapshot.state = TransportState::Playing;
+            let playing = app.queue.current().unwrap().track_id;
+            assert_eq!(selected_track(&app), Some(playing));
+            app.delete_song(false);
+            assert!(app.local_track(playing).is_none(), "the playing one is gone");
+            assert_eq!(selected_track(&app), Some(app.queue.current().unwrap().track_id));
+        }
+    }
+
+    #[test]
+    fn deleting_another_song_leaves_the_cursor_in_its_place() {
+        let fixture = TestLibrary::new();
+        let (mut app, _requests) = app(&fixture, &["a.mp3", "b.mp3", "c.mp3", "d.mp3"]);
+        app.start_local_queue(app.visible_ids.clone(), Some(0));
+        app.snapshot.state = TransportState::Playing;
+        app.selected_idx = 2;
+        app.delete_song(false);
+        assert_eq!(titles(&app), ["a.mp3", "b.mp3", "d.mp3"]);
+        assert_eq!(app.selected_idx, 2);
+    }
+
+    #[test]
+    fn the_cursor_finds_the_copy_that_is_in_the_list() {
+        let fixture = TestLibrary::new();
+        let files = [
+            "SoundCloud/Likes/x [sc-7].mp3",
+            "SoundCloud/Playlists/Mix/x [sc-7].mp3",
+            "a.mp3",
+        ];
+        let (mut app, _requests) = app(&fixture, &files);
+        let size = app.tracks_by_id.values().map(|track| track.file_size).min().unwrap();
+        for track in app.tracks_by_id.values_mut() {
+            track.file_size = size; // the same file twice is listed once
+        }
+        app.reindex_library();
+        let shown = app.visible_ids.clone();
+        let other = *app.tracks_by_id.iter()
+            .find(|(id, track)| !shown.contains(id) && track.title.starts_with('x'))
+            .expect("one copy is left out of the list").0;
+        let a = shown.iter().position(|id| app.local_track(*id).unwrap().title == "a.mp3");
+        app.selected_idx = a.unwrap();
+        app.start_local_queue(vec![other], Some(0));
+        let picked = app.local_track(selected_track(&app).unwrap()).unwrap();
+        assert_eq!(picked.title, "x [sc-7].mp3");
+    }
+
+    #[test]
+    fn the_cursor_follows_the_songs_of_soundcloud_too() {
+        let fixture = TestLibrary::new();
+        let (mut app, _requests) = app(&fixture, &[]);
+        app.active_tab = SourceTab::SoundCloud;
+        app.sc.section = ScSection::Likes;
+        app.sc.likes_loaded = true;
+        app.sc.likes_tracks = ["1", "2", "3", "4"].map(sc_item).into();
+        app.sc.selected = 1;
+        app.sc_activate();
+        app.next_track();
+        assert_eq!(app.sc.selected, 2);
+        // a song above it goes: still the same one
+        let remove = SongEdit::Remove;
+        app.song_edited("1".into(), "1".into(), None, remove, vec![Place::Likes], Ok("".into()));
+        assert_eq!(app.sc.likes_tracks[app.sc.selected].id, "3");
+        // the selected one goes: the one that takes its place
+        app.song_edited("3".into(), "3".into(), None, remove, vec![Place::Likes], Ok("".into()));
+        assert_eq!(app.sc.likes_tracks[app.sc.selected].id, "4");
     }
 }
