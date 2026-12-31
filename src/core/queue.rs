@@ -92,9 +92,13 @@ impl QueueState {
         self.move_to(start);
     }
 
-    #[cfg(test)]
     pub fn position(&self) -> Option<usize> {
         self.position
+    }
+
+    /// In the order they are played.
+    pub fn entries(&self) -> &[QueueEntry] {
+        &self.entries
     }
 
     pub fn entry(&self, pos: usize) -> Option<&QueueEntry> {
@@ -115,6 +119,33 @@ impl QueueState {
         }
         self.mark_heard();
         Some(entry)
+    }
+
+    /// To a song picked in the queue as it is: never the start of a new round.
+    pub fn jump_to(&mut self, id: QueueEntryId) -> bool {
+        let place = self.place_of(id);
+        if place.is_some() {
+            self.position = place;
+            self.mark_heard();
+        }
+        place.is_some()
+    }
+
+    /// Puts the entry right behind the current one. `false`: nothing to do.
+    pub fn play_after_current(&mut self, id: QueueEntryId) -> bool {
+        let (Some(current), Some(from)) = (self.current().map(|entry| entry.id), self.place_of(id))
+        else {
+            return false;
+        };
+        if id == current {
+            return false;
+        }
+        self.revision += 1;
+        let entry = self.entries.remove(from);
+        self.position = self.place_of(current);
+        let behind = self.position.map_or(0, |now| now + 1);
+        self.entries.insert(behind, entry);
+        true
     }
 
     fn mark_heard(&mut self) {
@@ -190,7 +221,7 @@ impl QueueState {
         } else {
             self.entries.sort_by_key(|entry| entry.original_slot);
         }
-        self.position = self.place_of(current);
+        self.position = current.and_then(|id| self.place_of(id));
     }
 
     fn current_key(
@@ -204,8 +235,8 @@ impl QueueState {
             .map(key)
     }
 
-    fn place_of(&self, id: Option<QueueEntryId>) -> Option<usize> {
-        self.entries.iter().position(|entry| Some(entry.id) == id)
+    pub fn place_of(&self, id: QueueEntryId) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.id == id)
     }
 
     /// Takes out the entries of deleted files; the current one stays.
@@ -215,7 +246,7 @@ impl QueueState {
         self.entries
             .retain(|entry| Some(entry.id) == current || !gone(entry));
         self.spare.retain(|entry| !gone(entry));
-        self.position = self.place_of(current);
+        self.position = current.and_then(|id| self.place_of(id));
         let mut left: Vec<_> = self.entries.iter_mut().chain(&mut self.spare).collect();
         left.sort_by_key(|entry| entry.original_slot);
         for (slot, entry) in left.into_iter().enumerate() {

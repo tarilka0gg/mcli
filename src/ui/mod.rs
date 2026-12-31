@@ -18,6 +18,7 @@ mod spotify_view;
 mod youtube_view;
 pub mod terminal_graphics;
 pub mod text_input;
+mod up_next;
 pub mod zen_view;
 
 use crate::app::App;
@@ -114,6 +115,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_help_overlay(frame, area, &app.tabs());
     } else if app.playlists.screen.is_some() {
         playlists::draw(frame, app, area);
+    } else if app.up_next.open {
+        up_next::draw(frame, app, area);
     }
     if app.compatibility_mode() {
         appearance::apply_compatibility(frame.buffer_mut());
@@ -168,6 +171,14 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(Paragraph::new(label).style(dim), rect);
         app.hitboxes
             .add(rect, HitAction::Playlists(playlists::Action::Toggle));
+        let queue = "W up next";
+        let queue_width = icons::cells(queue);
+        if rect.right() + 2 + queue_width + 2 + width <= area.right() {
+            let rect = Rect::new(rect.right() + 2, area.y, queue_width, 1);
+            frame.render_widget(Paragraph::new(queue).style(dim), rect);
+            app.hitboxes
+                .add(rect, HitAction::UpNext(up_next::Action::Toggle));
+        }
     }
 }
 
@@ -242,8 +253,7 @@ fn tab_name(tab: SourceTab) -> &'static str {
 
 fn draw_help_overlay(frame: &mut Frame, area: Rect, tabs: &[SourceTab]) {
     let names: Vec<_> = tabs.iter().map(|tab| tab_name(*tab)).collect();
-    let popup = centered_rect(64, 68, area);
-    frame.render_widget(Clear, popup);
+    let mut popup = centered_rect(64, 68, area);
     let rule = "─".repeat(popup.width as usize);
     let dim = Style::default().fg(Color::Rgb(110, 118, 132));
     let key = Style::default()
@@ -260,6 +270,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tabs: &[SourceTab]) {
         Line::from("  space             pause / resume"),
         Line::from("  ← / →             seek −10s / +10s (or click the bar)"),
         Line::from("  n / p             next / previous track"),
+        Line::from("  w                 up next: see the queue, jump to a song, change it"),
         Line::from("  c                 jump to the playing track"),
         Line::from("  - / +  ([ / ])    volume −5% / +5%"),
         Line::from("  ↑ / ↓  (j / k)    navigate the list (and mouse wheel)"),
@@ -288,6 +299,10 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, tabs: &[SourceTab]) {
         Line::from(""),
         Line::from(Span::styled(&rule, dim)),
     ];
+    // As high as its lines, if the terminal is.
+    popup.height = popup.height.max(lines.len() as u16).min(area.height);
+    popup.y = area.y + (area.height - popup.height) / 2;
+    frame.render_widget(Clear, popup);
     let p = Paragraph::new(lines).wrap(Wrap { trim: false });
     frame.render_widget(p, popup);
 }

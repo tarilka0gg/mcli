@@ -7,6 +7,7 @@ pub mod sc;
 mod songs;
 pub mod spotify;
 mod transport;
+mod up_next;
 pub mod youtube;
 
 use self::local::{LocalRow, LocalState};
@@ -110,6 +111,7 @@ pub struct App {
 
     pub queue: QueueState,
     transport: Transport,
+    pub up_next: up_next::UpNext,
     pub sc: ScState,
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
     pub spotify: SpotifyState,
@@ -317,6 +319,7 @@ impl App {
             list_scroll: 0,
             queue: QueueState::default(),
             transport: Transport::default(),
+            up_next: Default::default(),
             pending_stream_meta: None,
             search_focused: false,
             loop_from: None,
@@ -933,6 +936,7 @@ impl App {
             || self.spotify.dialog.is_some()
             || self.yt.dialog.is_some()
             || self.playlists.screen.is_some()
+            || self.up_next.open
             || self.lyrics_attachment.is_some()
     }
 

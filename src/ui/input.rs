@@ -187,6 +187,10 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if app.up_next.open && super::up_next::handle_key(app, key) {
+        return;
+    }
+
     let code = command_key(key);
     if app.search_focused {
         if app.search_field_mut().handle_key(key) {
@@ -387,6 +391,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('n') | KeyCode::Char('N') => app.next_track(),
         KeyCode::Char('c' | 'C') => app.go_to_playing(),
+        KeyCode::Char('w' | 'W') => app.toggle_up_next(),
         KeyCode::Char('p') | KeyCode::Char('P') => app.prev_track(),
         KeyCode::Char('+' | '=' | ']' | '}') => app.adjust_volume(0.05),
         KeyCode::Char('-' | '[' | '{') => app.adjust_volume(-0.05),
@@ -513,6 +518,10 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             app.hitboxes.invalidate();
             return;
         }
+        if app.up_next.open {
+            app.move_up_next(scroll * 3);
+            return;
+        }
         if let Some(target) = target
             && matches!(
                 target.action,
@@ -572,6 +581,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             HitAction::LocalBreadcrumb(depth) => app.go_to_local_depth(depth),
             HitAction::PlayFolder => app.play_local_folder(),
             HitAction::Playlists(action) => super::playlists::activate(app, action),
+            HitAction::UpNext(action) => super::up_next::activate(app, action),
             HitAction::Search => app.search_focused = true,
             HitAction::Sort => app.cycle_sort(false),
             HitAction::TrackList => app.click_active_list_row(usize::from(point.y - target.rect.y)),

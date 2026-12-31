@@ -182,7 +182,7 @@ impl App {
         let _ = self.savers.played.send(job);
     }
 
-    fn queued_local<'a>(&'a self, entry: &'a QueueEntry) -> Option<&'a TrackMeta> {
+    pub(super) fn queued_local<'a>(&'a self, entry: &'a QueueEntry) -> Option<&'a TrackMeta> {
         match &entry.source {
             QueueSource::Local => self.local_track(entry.track_id),
             QueueSource::ImportedLocal(meta) => Some(meta),

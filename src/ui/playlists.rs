@@ -103,7 +103,7 @@ fn resolution(entry: &ImportedEntry) -> (&str, Color, String) {
     }
 }
 
-fn message(frame: &mut Frame, area: Rect, text: &str, color: Color) {
+pub(super) fn message(frame: &mut Frame, area: Rect, text: &str, color: Color) {
     frame.render_widget(
         Paragraph::new(text)
             .style(Style::new().fg(color))
@@ -112,7 +112,7 @@ fn message(frame: &mut Frame, area: Rect, text: &str, color: Color) {
     );
 }
 
-fn rows(selected: usize, len: usize, viewport: Rect) -> impl Iterator<Item = (usize, Rect, Style)> {
+pub(super) fn rows(selected: usize, len: usize, viewport: Rect) -> impl Iterator<Item = (usize, Rect, Style)> {
     let capacity = usize::from(viewport.height);
     let offset = selected
         .saturating_sub(capacity / 2)
@@ -133,13 +133,13 @@ fn rows(selected: usize, len: usize, viewport: Rect) -> impl Iterator<Item = (us
         })
 }
 
-fn add_button(
+pub(super) fn add_button(
     frame: &mut Frame,
     hitboxes: &mut HitboxRegistry,
     area: Rect,
     offset: &mut u16,
     label: &str,
-    action: Action,
+    action: impl Into<HitAction>,
 ) {
     let position = Rect::new(
         area.x.saturating_add(*offset),
@@ -155,7 +155,7 @@ fn add_button(
     hitboxes.register(
         position,
         area,
-        HitAction::Playlists(action),
+        action.into(),
         HitLayer::Modal,
     );
     *offset = offset.saturating_add(super::icons::cells(label) + 2);

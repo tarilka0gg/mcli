@@ -31,11 +31,24 @@ pub enum HitAction {
     LocalBreadcrumb(usize),
     PlayFolder,
     Playlists(crate::ui::playlists::Action),
+    UpNext(crate::ui::up_next::Action),
     Search,
     Sort,
     TrackList,
     SettingsViewport,
     Settings(SettingsAction),
+}
+
+impl From<crate::ui::playlists::Action> for HitAction {
+    fn from(action: crate::ui::playlists::Action) -> Self {
+        Self::Playlists(action)
+    }
+}
+
+impl From<crate::ui::up_next::Action> for HitAction {
+    fn from(action: crate::ui::up_next::Action) -> Self {
+        Self::UpNext(action)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -111,6 +111,7 @@ music ~/Music    # a specific folder
 | `Space` | Play / pause |
 | `←` `→` | Seek 10 s |
 | `N` `P` | Next / previous |
+| `W` | Up next: the songs to come in the order they play, also shuffled. `Enter` jumps to one, `U` plays it next, `Delete` takes it out of the queue (not off the disk) |
 | `C` | Show the playing track in the list (leaves folders and search) |
 | `1` `2` `3` `4` | Local / SoundCloud / then Spotify and YouTube Music, each once signed in |
 | `F1` `F2` `F3` `F4` | All tracks / albums / artists / folders as playlists (`F5` plays a whole folder, or everything of an artist) |
