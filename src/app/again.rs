@@ -340,6 +340,8 @@ mod tests {
             permalink_url: None,
             locked: false,
         }];
+        let tube = json!({"id": "yt", "title": "t", "artist": "", "duration_ms": 5000, "cover_url": "c"});
+        app.yt.found = SpList::of(vec![serde_json::from_value(tube).unwrap()]);
         let state = over(&mut app);
         let (new, commands) = next(&state);
         let opened = commands.try_iter().find_map(|command| match command {
@@ -372,6 +374,8 @@ mod tests {
             (new.sc.search.as_str(), new.sc.search_tracks.len()),
             ("phonk", 1)
         );
+        assert_eq!(new.yt.found.complete(), app.yt.found.complete());
+        assert_eq!(new.yt.found.items[0].duration_ms, Some(5000));
         assert_eq!(new.tracks_by_id.len(), 12);
         // again before the first sound: nothing is lost
         let mut new = new;

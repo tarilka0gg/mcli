@@ -2,6 +2,7 @@
 mod again;
 mod background;
 pub mod local;
+mod play_next;
 pub mod playlists;
 pub mod sc;
 mod songs;

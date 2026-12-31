@@ -5,22 +5,22 @@ use serde_json::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// Kept in a file by its id and names only: the rest is not needed to play it.
+/// The id and the names are enough to play it: files from before 1.8.0 have no more.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YtTrack {
     pub id: String,
     pub title: String,
     pub artist: String,
-    #[serde(skip)]
+    #[serde(default)]
     pub album: String,
-    #[serde(skip)]
+    #[serde(default)]
     pub duration_ms: Option<u64>,
-    #[serde(skip)]
+    #[serde(default)]
     pub cover_url: Option<String>,
-    #[serde(skip)]
+    #[serde(default)]
     pub explicit: bool,
     /// The label's own upload, not somebody's video.
-    #[serde(skip)]
+    #[serde(default)]
     pub official: bool,
 }
 

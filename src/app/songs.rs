@@ -43,7 +43,7 @@ impl Song {
 }
 
 /// A name short enough to leave the message after it room on the status line.
-fn short(title: &str) -> String {
+pub(super) fn short(title: &str) -> String {
     const MAX: u16 = 40;
     if cells(title) <= MAX {
         return title.to_owned();

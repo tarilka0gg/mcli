@@ -300,10 +300,12 @@ mod tests {
         press(&mut app, KeyCode::Delete);
         assert_eq!(app.queue.track_ids().len(), 11);
         assert_eq!(app.queue.current().unwrap().track_id, ids[2]);
-        // shuffle on and off: the list's own order, without the one taken out
+        // shuffle on and off: the list's own order, without the one taken out,
+        // and the two that were put next still are
         press(&mut app, KeyCode::Char('x'));
         press(&mut app, KeyCode::Char('x'));
-        let left: Vec<_> = ids.iter().copied().filter(|id| *id != ids[3]).collect();
+        let next = [ids[1], ids[2], ids[0], ids[11]].into_iter();
+        let left: Vec<_> = next.chain(ids[4..11].iter().copied()).collect();
         assert_eq!(app.queue.track_ids(), left);
     }
 

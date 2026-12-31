@@ -392,6 +392,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('n') | KeyCode::Char('N') => app.next_track(),
         KeyCode::Char('c' | 'C') => app.go_to_playing(),
         KeyCode::Char('w' | 'W') => app.toggle_up_next(),
+        KeyCode::Char('a' | 'A') => app.play_selected_next(),
         KeyCode::Char('p') | KeyCode::Char('P') => app.prev_track(),
         KeyCode::Char('+' | '=' | ']' | '}') => app.adjust_volume(0.05),
         KeyCode::Char('-' | '[' | '{') => app.adjust_volume(-0.05),

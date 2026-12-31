@@ -1,6 +1,5 @@
 use super::App;
 use crate::core::audio::decode::DecodeError;
-use crate::core::marks::{sc_key, song_key};
 use crate::core::queue::{QueueEntry, QueueEntryId, QueueSource, QueueTransition};
 use crate::core::sc::api::NO_STREAM;
 use crate::core::types::*;
@@ -82,14 +81,7 @@ impl App {
     /// Puts the queue in shuffled or in list order, as the setting says.
     fn arrange_queue(&mut self) {
         let mut queue = std::mem::take(&mut self.queue);
-        queue.reshuffle(self.config.shuffle, |entry| match &entry.source {
-            QueueSource::SoundCloud(item) => sc_key(&item.number()),
-            QueueSource::Spotify(song) => song.uri(),
-            QueueSource::YouTube(song) => format!("youtube:{}", song.id),
-            _ => self
-                .queued_local(entry)
-                .map_or_else(|| entry.track_id.to_string(), song_key),
-        });
+        queue.reshuffle(self.config.shuffle, |entry| self.queue_key(entry));
         self.queue = queue;
     }
 
@@ -127,7 +119,6 @@ impl App {
     }
 
     /// Where the song is and whether it is paused, `None` if none is to be heard.
-    #[cfg(target_os = "linux")]
     pub(super) fn song_now(&self) -> Option<(u64, bool)> {
         self.queue.current()?;
         let coming = self.transport.active_open.is_some()
@@ -445,7 +436,7 @@ impl App {
         self.transport.primed = None;
     }
 
-    fn advance_to(&mut self, position: usize) {
+    pub(super) fn advance_to(&mut self, position: usize) {
         if self.queue.move_to(position).is_none() {
             return;
         }

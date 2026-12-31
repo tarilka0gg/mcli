@@ -59,6 +59,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             app.play_imported_playlist(index, Some(app.playlists.entry));
         }
         (Some(Screen::Details(_)), Some(KeyCode::F(5))) => activate(app, Action::PlayAll),
+        (Some(Screen::Details(_)), Some(KeyCode::Char('a' | 'A'))) => app.play_imported_next(),
         (_, Some(KeyCode::Up | KeyCode::Char('k' | 'K'))) => app.playlists.move_selection(-1),
         (_, Some(KeyCode::Down | KeyCode::Char('j' | 'J'))) => app.playlists.move_selection(1),
         (_, Some(KeyCode::PageUp)) => app.playlists.move_selection(-10),
@@ -395,7 +396,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                     footer.width.saturating_sub(button),
                     1,
                 ),
-                "Enter play from selected",
+                "Enter play from selected · A play next",
                 dim,
             );
         }

@@ -43,7 +43,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Esc | KeyCode::Char('w' | 'W' | 'q' | 'Q') => activate(app, Action::Toggle),
         KeyCode::Enter => activate(app, Action::Play),
         KeyCode::Delete => activate(app, Action::TakeOut),
-        KeyCode::Char('u' | 'U') => activate(app, Action::PlayNext),
+        KeyCode::Char('a' | 'A' | 'u' | 'U') => activate(app, Action::PlayNext),
         KeyCode::Up | KeyCode::Char('k' | 'K') => app.move_up_next(-1),
         KeyCode::Down | KeyCode::Char('j' | 'J') => app.move_up_next(1),
         KeyCode::PageUp => app.move_up_next(-10),
@@ -140,7 +140,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut button = 0;
     for (label, action) in [
         ("Enter Play", Action::Play),
-        ("U Play next", Action::PlayNext),
+        ("A Play next", Action::PlayNext),
         ("Del Take out", Action::TakeOut),
         ("Esc Close", Action::Toggle),
     ] {

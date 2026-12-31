@@ -2,6 +2,7 @@ use super::App;
 use crate::core::library::imported::{ImportJob, Outcome, Resolution, Store};
 use crate::core::library::{imported, regular_file, stable_track_id};
 use crate::core::queue::QueueSource;
+use crate::core::types::TrackId;
 use crate::ui::text_input::TextField;
 use crossbeam_channel::TryRecvError;
 use std::path::PathBuf;
@@ -173,6 +174,18 @@ impl App {
         }
     }
 
+    pub(super) fn imported_song(&self, entry: &imported::ImportedEntry) -> Option<(TrackId, QueueSource)> {
+        let Resolution::Local(path) = &entry.resolution else {
+            return None;
+        };
+        if !path.is_absolute() || !regular_file(path) {
+            return None;
+        }
+        let known = self.local_track(stable_track_id(path)).cloned();
+        let meta = known.or_else(|| imported::local_metadata(path))?;
+        Some((meta.id, QueueSource::ImportedLocal(Arc::new(meta))))
+    }
+
     pub fn play_imported_playlist(&mut self, index: usize, first: Option<usize>) {
         let Some(playlist) = self.playlists.store.playlists.get(index) else {
             return;
@@ -180,16 +193,7 @@ impl App {
         let mut entries = Vec::new();
         let mut start = None;
         for (row, entry) in playlist.entries.iter().enumerate() {
-            let item = match &entry.resolution {
-                Resolution::Local(path) if path.is_absolute() && regular_file(path) => {
-                    let id = stable_track_id(path);
-                    self.local_track(id)
-                        .cloned()
-                        .or_else(|| imported::local_metadata(path))
-                        .map(|meta| (meta.id, QueueSource::ImportedLocal(Arc::new(meta))))
-                }
-                _ => None,
-            };
+            let item = self.imported_song(entry);
             if Some(row) == first && item.is_some() {
                 start = Some(entries.len());
             }

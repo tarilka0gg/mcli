@@ -48,6 +48,18 @@ pub struct QueueEntry {
     original_slot: usize,
     /// When it was played in this round, counted up.
     heard: Option<u64>,
+    /// Chosen to play next, and not played since.
+    #[serde(default)]
+    chosen: bool,
+}
+
+/// What [`QueueState::play_next`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayNext {
+    /// Nothing: it is the current song.
+    Playing,
+    /// It comes after the current one and so many others chosen before.
+    After(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +98,7 @@ impl QueueState {
                 source,
                 original_slot: self.entries.len(),
                 heard: None,
+                chosen: false,
             });
         }
         self.position = None;
@@ -141,17 +154,79 @@ impl QueueState {
             return false;
         }
         self.revision += 1;
-        let entry = self.entries.remove(from);
+        let mut entry = self.entries.remove(from);
+        entry.chosen = true;
         self.position = self.place_of(current);
         let behind = self.position.map_or(0, |now| now + 1);
         self.entries.insert(behind, entry);
         true
     }
 
+    /// A song from any list, behind the current one and those chosen so
+    /// before. If the queue has it, or a copy (`same`), that one is moved.
+    pub fn play_next(
+        &mut self,
+        track_id: TrackId,
+        source: QueueSource,
+        same: impl Fn(&QueueEntry) -> bool,
+    ) -> PlayNext {
+        let current = self.current().map(|entry| entry.id);
+        if self.current().is_some_and(&same) {
+            return PlayNext::Playing;
+        }
+        self.revision += 1;
+        let ahead = self.position.map_or(0, |now| now + 1);
+        let from = (ahead..self.entries.len())
+            .chain(0..ahead)
+            .find(|at| same(&self.entries[*at]));
+        let moved = from.map(|at| self.entries.remove(at));
+        self.position = current.and_then(|id| self.place_of(id));
+        let first = self.position.map_or(0, |now| now + 1);
+        let others = self.entries[first..].iter().take_while(|entry| entry.chosen).count();
+        let entry = match moved {
+            Some(entry) => QueueEntry {
+                heard: None,
+                chosen: true,
+                ..entry
+            },
+            None => {
+                // in the list's own order it is behind the song before it, too
+                let before = (first + others).checked_sub(1);
+                let slot = before.map_or(0, |at| self.entries[at].original_slot + 1);
+                for entry in self.entries.iter_mut().chain(&mut self.spare) {
+                    entry.original_slot += usize::from(entry.original_slot >= slot);
+                }
+                self.last_id += 1;
+                QueueEntry {
+                    id: QueueEntryId(self.last_id),
+                    track_id,
+                    source,
+                    original_slot: slot,
+                    heard: None,
+                    chosen: true,
+                }
+            }
+        };
+        self.entries.insert(first + others, entry);
+        PlayNext::After(others)
+    }
+
+    /// The chosen songs stay next in a queue that was put in another order.
+    fn bring_chosen(&mut self, chosen: &[QueueEntryId], current: Option<QueueEntryId>) {
+        let entries = std::mem::take(&mut self.entries);
+        let (mut next, rest): (Vec<_>, Vec<_>) =
+            entries.into_iter().partition(|entry| chosen.contains(&entry.id));
+        next.sort_by_key(|entry| chosen.iter().position(|id| *id == entry.id));
+        self.entries = rest;
+        let behind = current.and_then(|id| self.place_of(id)).map_or(0, |now| now + 1);
+        self.entries.splice(behind..behind, next);
+    }
+
     fn mark_heard(&mut self) {
         self.clock += 1;
         if let Some(pos) = self.position {
             self.entries[pos].heard = Some(self.clock);
+            self.entries[pos].chosen = false;
         }
     }
 
@@ -159,6 +234,7 @@ impl QueueState {
     fn start_round(&mut self, first: usize) {
         for entry in &mut self.entries {
             entry.heard = None;
+            entry.chosen = false;
         }
         self.entries.swap(0, first);
         self.entries[1..].shuffle(&mut rand::rng());
@@ -198,6 +274,8 @@ impl QueueState {
         self.revision += 1;
         self.shuffled = shuffle;
         let current = self.current().map(|entry| entry.id);
+        let chosen = self.entries.iter().filter(|entry| entry.chosen);
+        let chosen: Vec<_> = chosen.map(|entry| entry.id).collect();
         self.entries.append(&mut self.spare);
         if shuffle {
             let is_current = |entry: &QueueEntry| Some(entry.id) == current;
@@ -212,6 +290,7 @@ impl QueueState {
                 Some(when) => (0, when),
                 None => (2, 0),
             });
+            self.bring_chosen(&chosen, current);
             let mut seen: HashSet<String> = self.current_key(current, &key).into_iter().collect();
             let (once, copies) = std::mem::take(&mut self.entries)
                 .into_iter()
@@ -220,6 +299,7 @@ impl QueueState {
             self.pick_again();
         } else {
             self.entries.sort_by_key(|entry| entry.original_slot);
+            self.bring_chosen(&chosen, current);
         }
         self.position = current.and_then(|id| self.place_of(id));
     }
