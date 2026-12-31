@@ -4,10 +4,11 @@ use crate::core::yt::model::YtTrack;
 use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta};
 use rand::Rng;
 use rand::seq::SliceRandom;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueEntryId(u64);
 
 impl QueueEntryId {
@@ -16,16 +17,30 @@ impl QueueEntryId {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum QueueSource {
     Local,
+    #[serde(with = "shared")]
     ImportedLocal(Arc<TrackMeta>),
     SoundCloud(ScTrackItem),
     Spotify(SpTrack),
     YouTube(YtTrack),
 }
 
-#[derive(Clone, Debug)]
+/// serde has no `Arc` without a feature.
+mod shared {
+    use super::{Arc, Deserialize, Serialize, TrackMeta};
+
+    pub fn serialize<S: serde::Serializer>(meta: &Arc<TrackMeta>, to: S) -> Result<S::Ok, S::Error> {
+        (**meta).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Arc<TrackMeta>, D::Error> {
+        TrackMeta::deserialize(from).map(Arc::new)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueueEntry {
     pub id: QueueEntryId,
     pub track_id: TrackId,
@@ -42,7 +57,7 @@ pub struct QueueTransition {
     pub queue_revision: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct QueueState {
     entries: Vec<QueueEntry>,
     /// Further copies of songs in `entries`, left out while shuffled.

@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 pub const NO_ALBUM: &str = "No album";
 pub const UNKNOWN_ARTIST: &str = "Unknown artist";
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct AlbumKey {
     title: String,
     artist: String,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct ArtistKey(String);
 
 #[derive(Default)]

@@ -3,17 +3,10 @@
 //! The terminal unlinks each object once it has read it.
 
 use std::io;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// A fresh object name for this process.
 pub fn name() -> String {
-    format!(
-        "/mcli-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    )
+    format!("/mcli-{}", crate::core::unique())
 }
 
 pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {

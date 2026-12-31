@@ -1,10 +1,11 @@
 use super::helper::Stream;
 use crate::core::types::{TrackId, TrackMeta, TrackSource};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpTrack {
     pub id: String,
     pub title: String,
@@ -14,7 +15,7 @@ pub struct SpTrack {
     pub cover_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpPlaylist {
     pub id: String,
     pub title: String,

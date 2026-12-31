@@ -111,6 +111,10 @@ impl YtState {
         }
     }
 
+    pub(super) fn is_opening(&self) -> bool {
+        self.pending.is_some()
+    }
+
     fn top(&mut self) {
         self.selected = 0;
         self.scroll = 0;

@@ -59,7 +59,7 @@ music-1.6.0-linux-x86_64/install.sh      # copies to ~/.local/share/mcli, links 
 
 It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) and the ALSA library.
 
-Releases after 1.0.0 update themselves: `music --update` downloads the newest release, checks its checksum and puts it in place of the installed one. Settings and music stay. A `music` built from source is only told that a newer release is out.
+Releases after 1.0.0 update themselves: `music --update` downloads the newest release, checks its checksum and puts it in place of the installed one. Settings and music stay, and players that are open go on as the new version, each in its window and with its song, on Linux. `music --renew` does that alone, for a `music` that was installed in another way. A `music` built from source is only told that a newer release is out.
 
 ## Build and install
 

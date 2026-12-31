@@ -6,7 +6,6 @@ use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 const COOKIES: &str = "cookies.sqlite";
 
@@ -60,15 +59,30 @@ fn profiles_in(roots: Vec<(&'static str, PathBuf)>) -> Vec<Source> {
 /// A folder only this user can look into.
 struct Copy(PathBuf);
 
+const COPY: &str = "mcli-cookies-";
+
+fn copies_folder() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// The version this process was before an update may have been reading cookies
+/// when it stopped: its copies go.
+#[cfg(target_os = "linux")]
+pub fn forget_old_copies() {
+    let own = format!("{COPY}{}-", std::process::id());
+    for entry in fs::read_dir(copies_folder()).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&own) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 impl Copy {
     fn new() -> io::Result<Self> {
-        static COPIES: AtomicU32 = AtomicU32::new(0);
-        let number = COPIES.fetch_add(1, Ordering::Relaxed);
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
-        let path = base.join(format!("mcli-cookies-{}-{number}", std::process::id()));
+        let path = copies_folder().join(format!("{COPY}{}", crate::core::unique()));
         let mut folder = fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         // an error if somebody else has made it before

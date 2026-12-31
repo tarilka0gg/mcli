@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod again;
 mod background;
 pub mod local;
 pub mod playlists;
@@ -148,7 +150,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cli_paths: Vec<PathBuf>, terminal_compatibility: bool) -> Result<Self, String> {
+    /// `before`: what the version had that this one takes the place of.
+    pub fn new(
+        cli_paths: Vec<PathBuf>,
+        terminal_compatibility: bool,
+        before: Option<&serde_json::Value>,
+    ) -> Result<Self, String> {
         let (mut config, config_error) = load_config();
         let spotify_account = SpotifyState::saved_account(&crate::config::app_data_dir());
         let yt_account = YtState::saved_account(&crate::config::app_data_dir());
@@ -212,6 +219,12 @@ impl App {
         app.playlists = playlists::PlaylistState::load(
             crate::config::app_data_dir().join("imported-playlists.json"),
         );
+        #[cfg(target_os = "linux")]
+        if let Some(before) = before {
+            app.go_on_with(before);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = before;
         app.initialize_active_tab();
         Ok(app)
     }
@@ -346,6 +359,7 @@ impl App {
             played: crossbeam_channel::bounded(1).0,
             sync: crossbeam_channel::bounded(1).0,
             events: crossbeam_channel::bounded(1).1,
+            at_work: Default::default(),
         };
         (app, commands, events)
     }

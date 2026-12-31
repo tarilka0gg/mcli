@@ -120,6 +120,29 @@ impl App {
     }
 
     fn open_current(&mut self) {
+        self.open_current_with(OpenIntent {
+            autoplay: true,
+            resume_ms: None,
+        });
+    }
+
+    /// Where the song is and whether it is paused, `None` if none is to be heard.
+    #[cfg(target_os = "linux")]
+    pub(super) fn song_now(&self) -> Option<(u64, bool)> {
+        self.queue.current()?;
+        let coming = self.transport.active_open.is_some()
+            || self.transport.renew.is_some()
+            || self.sc.pending_resolve.is_some()
+            || self.yt.is_opening()
+            || self.spotify.is_opening();
+        if self.snapshot.state == TransportState::Stopped && !coming {
+            return None;
+        }
+        let (position_ms, paused) = self.transport.heard.unwrap_or_default();
+        Some((position_ms, self.transport.pause_requested.unwrap_or(paused)))
+    }
+
+    pub(super) fn open_current_with(&mut self, intent: OpenIntent) {
         self.transport = Transport::default();
         self.spotify.interrupt();
         let Some(entry) = self.queue.current().cloned() else {
@@ -128,10 +151,7 @@ impl App {
         self.save_played(&entry.source);
         self.select_playing();
         self.pending_stream_meta = None;
-        let intent = OpenIntent {
-            autoplay: true,
-            resume_ms: None,
-        };
+        self.transport.heard = intent.resume_ms.map(|at| (at, !intent.autoplay));
         match &entry.source {
             QueueSource::Local | QueueSource::ImportedLocal(_) => {
                 if let Some(playable) = self.queued_local(&entry).map(Playable::from) {

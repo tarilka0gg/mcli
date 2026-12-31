@@ -38,7 +38,7 @@ impl GraphicsProtocol {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerminalCaps {
     protocol: GraphicsProtocol,
     cell: Option<(u16, u16)>,
@@ -74,6 +74,27 @@ impl TerminalCaps {
             reason,
             shared_memory: false,
         }
+    }
+
+    /// A kitty terminal's, for the version that takes this one's place (see
+    /// hot.rs): asking again would leave the cover away for as long.
+    #[cfg(target_os = "linux")]
+    pub fn for_next(self) -> Option<serde_json::Value> {
+        (self.protocol == GraphicsProtocol::Kitty)
+            .then(|| serde_json::json!([self.cell, self.background, self.shared_memory]))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn from_before(state: &serde_json::Value) -> Option<Self> {
+        use serde::Deserialize as _;
+        let (cell, background, shared_memory) = <_>::deserialize(state).ok()?;
+        Some(Self {
+            protocol: GraphicsProtocol::Kitty,
+            cell,
+            background,
+            reason: "",
+            shared_memory,
+        })
     }
 
     pub fn protocol(self) -> GraphicsProtocol {
@@ -942,6 +963,22 @@ mod tests {
             epoch: Arc::new(AtomicU64::new(0)),
         });
         (jobs, done)
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_next_version_knows_a_kitty_terminal_without_asking() {
+        let caps = TerminalCaps {
+            protocol: GraphicsProtocol::Kitty,
+            cell: Some((9, 21)),
+            background: [1, 2, 3],
+            reason: "",
+            shared_memory: true,
+        };
+        let state = caps.for_next().unwrap();
+        assert_eq!(TerminalCaps::from_before(&state), Some(caps));
+        assert_eq!(TerminalCaps::unavailable("x", [0; 3]).for_next(), None);
+        assert_eq!(TerminalCaps::from_before(&serde_json::Value::Null), None);
     }
 
     #[test]

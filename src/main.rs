@@ -2,6 +2,8 @@ mod app;
 mod cache;
 mod config;
 mod core;
+#[cfg(target_os = "linux")]
+mod hot;
 mod ui;
 mod update;
 
@@ -11,7 +13,8 @@ use crossterm::event::{
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{cursor::Show, execute};
 use ratatui::Terminal;
@@ -20,7 +23,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use ui::terminal_graphics::{GraphicsProtocol, probe};
+use ui::terminal_graphics::{GraphicsProtocol, TerminalCaps, probe};
 
 #[derive(Default)]
 struct TerminalSession {
@@ -28,6 +31,8 @@ struct TerminalSession {
     enhanced_input: bool,
     enhanced_keyboard: bool,
     keypad: bool,
+    /// Another program takes over the screen as it is.
+    handed_over: bool,
 }
 
 impl Drop for TerminalSession {
@@ -45,7 +50,9 @@ impl Drop for TerminalSession {
         if self.keypad {
             let _ = io::Write::write_all(&mut stdout, b"\x1b>");
         }
-        let _ = execute!(stdout, LeaveAlternateScreen, Show);
+        if !self.handed_over {
+            let _ = execute!(stdout, LeaveAlternateScreen, Show);
+        }
         let _ = disable_raw_mode();
     }
 }
@@ -61,6 +68,8 @@ enum Action {
     CacheInfo,
     ClearCache,
     Update,
+    #[cfg(target_os = "linux")]
+    Renew,
 }
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Action {
@@ -72,6 +81,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Action {
             Some("--cache-info") => return Action::CacheInfo,
             Some("--clear-cache") => return Action::ClearCache,
             Some("--update") => return Action::Update,
+            #[cfg(target_os = "linux")]
+            Some("--renew") => return Action::Renew,
             _ => {}
         }
     }
@@ -140,6 +151,9 @@ fn use_bundled_tools() {
         return;
     }
     let mut paths = vec![tools];
+    if std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).next() == paths.first().cloned()) {
+        return;
+    }
     paths.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths));
     if let Ok(joined) = std::env::join_paths(paths) {
         // SAFETY: the first thing main does; no other thread exists yet.
@@ -148,6 +162,10 @@ fn use_bundled_tools() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    let before = hot::handed();
+    #[cfg(not(target_os = "linux"))]
+    let before = None;
     use_bundled_tools();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     limit_malloc_arenas();
@@ -164,37 +182,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match parse_args(std::env::args_os().skip(1)) {
         Action::Version => println!("music-cli {}", env!("CARGO_PKG_VERSION")),
         Action::Help => println!(
-            "music [--ascii] [--] [PATH ...]\n  --ascii        Compatibility mode for this run\n  --cache-info   Show data and cache paths and sizes\n  --clear-cache  Remove library and lyrics caches\n  --update       Install the newest release in place of this one\n  --version      Print the version"
+            "music [--ascii] [--] [PATH ...]\n  --ascii        Compatibility mode for this run\n  --cache-info   Show data and cache paths and sizes\n  --clear-cache  Remove library and lyrics caches\n  --update       Install the newest release in place of this one; open players go on as it\n  --renew        Open players go on as this version, with their song\n  --version      Print the version"
         ),
         Action::CacheInfo => cache::print_info()?,
         Action::ClearCache => cache::clear()?,
         Action::Update => update::run()?,
+        #[cfg(target_os = "linux")]
+        Action::Renew => hot::renew()?,
         Action::Play {
             paths,
             compatibility,
-        } => run(paths, compatibility)?,
+        } => run(paths, compatibility, before)?,
     }
     Ok(())
 }
 
-fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
+fn run(
+    paths: Vec<PathBuf>,
+    compatibility: bool,
+    before: Option<serde_json::Value>,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let hot = hot::Hot::listen()?;
+    #[cfg(target_os = "linux")]
+    let mut next: Option<serde_json::Value> = None;
     let compatibility = compatibility || ui::appearance::auto_compatibility();
     enable_raw_mode()?;
     let mut session = TerminalSession::default();
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    if before.is_none() {
+        execute!(stdout, EnterAlternateScreen)?;
+    }
     // Stdout is line-buffered; a frame would otherwise flush on every newline.
     let backend = ui::lean_backend::LeanBackend::new(io::BufWriter::with_capacity(1 << 16, stdout));
     let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
-    terminal.draw(|frame| {
-        frame.render_widget(Paragraph::new("music-cli - Loading..."), frame.area());
-    })?;
+    if before.is_none() {
+        terminal.clear()?;
+        terminal.draw(|frame| {
+            frame.render_widget(Paragraph::new("music-cli - Loading..."), frame.area());
+        })?;
+    }
 
-    let mut app = App::new(paths, compatibility)
+    let mut app = App::new(paths, compatibility, before.as_ref())
         .map_err(|error| io::Error::other(core::diagnostics::redact(&error)))?;
     // Display the interface immediately, before the capability probe waits for replies.
+    #[cfg(target_os = "linux")]
+    let known = before.as_ref().and_then(|before| {
+        let caps = TerminalCaps::from_before(&before["terminal"])?;
+        Some((caps, before["keyboard"].as_bool()?))
+    });
+    #[cfg(not(target_os = "linux"))]
+    let known: Option<(TerminalCaps, bool)> = None;
+    if let Some((caps, _)) = known {
+        app.graphics.set_caps(caps);
+    }
+    if before.is_some() {
+        // over the picture of the version before, in one go
+        execute!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+        terminal.clear()?;
+    }
     terminal.draw(|frame| ui::draw(frame, &mut app))?;
+    if before.is_some() {
+        execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+    }
+    drop(before);
     let replay = if app.compatibility_mode() {
         Vec::new()
     } else {
@@ -204,7 +255,10 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
             EnableMouseCapture,
             EnableBracketedPaste
         )?;
-        let (caps, replay, keyboard_enhancements) = probe(terminal.backend_mut());
+        let (caps, replay, keyboard_enhancements) = match known {
+            Some((caps, keyboard)) => (caps, Vec::new(), keyboard),
+            None => probe(terminal.backend_mut()),
+        };
         if keyboard_enhancements {
             let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
@@ -252,6 +306,21 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
                 app.media_command(command);
                 if app.should_quit {
                     return Ok(());
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if hot.asked() {
+                if let Some(when) = app.busy_with() {
+                    app.set_status(format!("The new version takes over {when}"));
+                } else {
+                    hot.done();
+                    match hot.check() {
+                        Ok(()) => {
+                            next = Some(app.state_for_next());
+                            return Ok(());
+                        }
+                        Err(message) => app.set_status(message),
+                    }
                 }
             }
             background.publish(app.media_snapshot());
@@ -302,8 +371,24 @@ fn run(paths: Vec<PathBuf>, compatibility: bool) -> io::Result<()> {
         let _ = ui::terminal_graphics::erase_all(session.protocol, terminal.backend_mut());
     }
     let _ = io::Write::flush(terminal.backend_mut());
+    #[cfg(target_os = "linux")]
+    if let Some(state) = &mut next {
+        session.handed_over = true;
+        state["terminal"] = serde_json::json!(app.graphics.caps().for_next());
+        state["keyboard"] = session.enhanced_keyboard.into();
+        state["song"] = app.song_for_next();
+    }
     drop(session);
     let config_error = app.shutdown();
+    #[cfg(target_os = "linux")]
+    if let Some(state) = next {
+        // Whatever it lent the terminal or other programs is given back: the
+        // new program does not know of it.
+        drop(app);
+        let error = hot.go(state.to_string().as_bytes());
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+        return Err(io::Error::other(format!("The new version did not start ({error})")));
+    }
     if let Some(error) = config_error {
         eprintln!("{}", core::diagnostics::redact(error));
     }

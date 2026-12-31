@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use url::Url;
@@ -754,12 +753,7 @@ impl ScApi {
 
         // The player and the auto-save fetch the same track at the same time:
         // each writes its own file and the finished one takes the name.
-        static NEXT_PART: AtomicU64 = AtomicU64::new(0);
-        let tmp_path = final_path.with_extension(format!(
-            "{}-{}.part",
-            std::process::id(),
-            NEXT_PART.fetch_add(1, Ordering::Relaxed)
-        ));
+        let tmp_path = final_path.with_extension(format!("{}.part", crate::core::unique()));
         let written = self.write_segments(&segments, &tmp_path).and_then(|()| {
             fs::rename(&tmp_path, &final_path)
                 .map_err(|_| "Could not save the SoundCloud cache".to_string())

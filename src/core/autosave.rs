@@ -11,6 +11,8 @@ use crate::core::sc::save::{
 use crate::core::sc::secrets::ScSecretStore;
 use crossbeam_channel::{Receiver, Sender};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const SC_FOLDER: &str = "SoundCloud";
 
@@ -34,35 +36,61 @@ pub struct Savers {
     pub played: Sender<SaveJob>,
     pub sync: Sender<SaveJob>,
     pub events: Receiver<SaveEvent>,
+    /// Which of the two lanes are at work.
+    pub at_work: [Arc<AtomicBool>; 2],
+}
+
+impl Savers {
+    /// A song is on its way to the music folder.
+    pub fn saving(&self) -> bool {
+        !self.played.is_empty() || self.at_work[0].load(Ordering::Relaxed)
+    }
+
+    pub fn syncing(&self) -> bool {
+        !self.sync.is_empty() || self.at_work[1].load(Ordering::Relaxed)
+    }
 }
 
 pub fn spawn_savers(config_dir: PathBuf) -> Savers {
     let (event_tx, events) = crossbeam_channel::unbounded();
-    let played = spawn_lane("autosave-played", config_dir.clone(), event_tx.clone());
-    let sync = spawn_lane("autosave-sync", config_dir, event_tx);
+    let at_work: [Arc<AtomicBool>; 2] = Default::default();
+    let played = spawn_lane("autosave-played", config_dir.clone(), event_tx.clone(), &at_work[0]);
+    let sync = spawn_lane("autosave-sync", config_dir, event_tx, &at_work[1]);
     Savers {
         played,
         sync,
         events,
+        at_work,
     }
 }
 
-fn spawn_lane(name: &str, config_dir: PathBuf, events: Sender<SaveEvent>) -> Sender<SaveJob> {
+fn spawn_lane(
+    name: &str,
+    config_dir: PathBuf,
+    events: Sender<SaveEvent>,
+    at_work: &Arc<AtomicBool>,
+) -> Sender<SaveJob> {
+    let at_work = at_work.clone();
     let (tx, rx) = crossbeam_channel::unbounded();
     let _ = std::thread::Builder::new()
         .name(name.into())
-        .spawn(move || run_lane(config_dir, rx, events));
+        .spawn(move || run_lane(config_dir, rx, events, &at_work));
     tx
 }
 
-fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEvent>) {
+fn run_lane(config_dir: PathBuf, jobs: Receiver<SaveJob>, events: Sender<SaveEvent>, at_work: &AtomicBool) {
     let store = ScSecretStore::new(&config_dir);
     let mut api = ScApi::new(config_dir.join("sc-cache"), None);
     api.set_store(store.clone());
     let status = |text: String| {
         let _ = events.send(SaveEvent::Status(text));
     };
-    while let Ok(job) = jobs.recv() {
+    loop {
+        at_work.store(false, Ordering::Relaxed);
+        let Ok(job) = jobs.recv() else {
+            return;
+        };
+        at_work.store(true, Ordering::Relaxed);
         match job {
             SaveJob::PlayedSc { item, root } => {
                 if deleted_songs(&config_dir).is_deleted(&item.number()) {

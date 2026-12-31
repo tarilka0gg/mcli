@@ -62,6 +62,19 @@ impl<T> SpList<T> {
         self.request
     }
 
+    /// All of it, once it is here.
+    pub(super) fn complete(&self) -> Option<&[T]> {
+        self.loaded.then_some(self.items.as_slice())
+    }
+
+    pub(super) fn of(items: Vec<T>) -> Self {
+        Self {
+            items,
+            loaded: true,
+            ..Self::default()
+        }
+    }
+
     /// Neither here nor on its way.
     pub(super) fn missing(&self) -> bool {
         !self.loaded && !self.busy
@@ -192,6 +205,10 @@ impl SpotifyState {
     /// Soloist waits to be picked in a Spotify app.
     pub fn soloist_unpaired(&self) -> bool {
         self.soloist.as_ref().is_some_and(Soloist::unpaired)
+    }
+
+    pub(super) fn is_opening(&self) -> bool {
+        self.waiting.is_some()
     }
 
     fn top(&mut self) {

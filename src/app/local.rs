@@ -42,7 +42,7 @@ impl LocalView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LocalLocation {
     Folder(PathBuf),
     Album(AlbumKey),
@@ -137,6 +137,44 @@ impl LocalState {
         Self {
             view,
             ..Self::default()
+        }
+    }
+
+    /// The folders and playlists of the library, for the index.
+    pub(super) fn folders(&self) -> (&BTreeSet<PathBuf>, &BTreeSet<PathBuf>) {
+        (&self.directories, &self.playlist_files)
+    }
+
+    pub(super) fn set_folders(&mut self, (directories, playlists): (BTreeSet<PathBuf>, BTreeSet<PathBuf>)) {
+        self.directories = directories;
+        self.playlist_files = playlists;
+    }
+
+    /// The view, its searches, and the folders entered with theirs.
+    pub(super) fn place(&self) -> (LocalView, [&str; 4], Vec<(&LocalLocation, &str)>) {
+        let entered = self.navigation.iter();
+        (
+            self.view,
+            self.search.each_ref().map(TextField::as_str),
+            entered.map(|frame| (&frame.location, frame.search.as_str())).collect(),
+        )
+    }
+
+    pub(super) fn go_to(&mut self, (view, search, entered): (LocalView, [String; 4], Vec<(LocalLocation, String)>)) {
+        self.view = view;
+        for (field, text) in self.search.iter_mut().zip(&search) {
+            field.set(text);
+        }
+        for (location, text) in entered {
+            if let LocalLocation::Imported(path) = &location {
+                let Ok(entries) = playlists::import(path) else {
+                    break;
+                };
+                self.imported = entries;
+            }
+            let mut search = TextField::default();
+            search.set(&text);
+            self.navigation.push(LocalFrame { location, search });
         }
     }
 

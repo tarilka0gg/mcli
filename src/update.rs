@@ -65,6 +65,8 @@ pub fn run() -> Result<(), String> {
     result?;
     println!("{NAME} {latest} is installed in {}", dir.display());
     update_tool(&dir);
+    // the players that are open go on as the new one
+    let _ = Command::new(dir.join(NAME)).arg("--renew").status();
     Ok(())
 }
 

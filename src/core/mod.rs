@@ -23,3 +23,14 @@ pub mod yt;
 pub(crate) use portable_atomic::AtomicU64;
 #[cfg(target_has_atomic = "64")]
 pub(crate) use std::sync::atomic::AtomicU64;
+
+/// For a name nobody else has: neither another player, nor the version this
+/// process was before an update (see hot.rs), which had the same number.
+pub fn unique() -> String {
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static START: LazyLock<u32> = LazyLock::new(rand::random);
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{:x}-{next}", std::process::id(), *START)
+}

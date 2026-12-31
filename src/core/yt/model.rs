@@ -24,7 +24,7 @@ pub struct YtTrack {
     pub official: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YtPlaylist {
     /// As YouTube names lists: `VL` and the id in the address.
     pub id: String,
