@@ -1469,7 +1469,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         let after = heard.try_pop().expect("the song goes on");
         let step = after.start_ms - more.last().unwrap().start_ms;
-        assert!(after.transition.is_none() && (5..=6).contains(&step), "{step} ms");
+        // (made before or after the worker saw the handover: both are played)
+        assert!(shared.accept_block(&after, &mut passed) && (5..=6).contains(&step), "{step} ms");
         assert!(waited < Duration::from_millis(150), "opening the next song held this one up: {waited:?}");
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
