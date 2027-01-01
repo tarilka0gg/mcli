@@ -109,6 +109,7 @@ impl App {
             QueueSource::SoundCloud(song) => (&song.title, &song.artist, song.duration_ms),
             QueueSource::Spotify(song) => (&song.title, &song.artist, song.duration_ms),
             QueueSource::YouTube(song) => (&song.title, &song.artist, song.duration_ms),
+            QueueSource::Subsonic(song) => (&song.title, &song.artist, song.duration_ms),
             QueueSource::Local | QueueSource::ImportedLocal(_) => match self.queued_local(entry) {
                 Some(track) => (&track.title, &track.artist, track.duration_ms),
                 None => {

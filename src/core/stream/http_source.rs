@@ -1,3 +1,4 @@
+use crate::core::subsonic::login;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,8 @@ pub enum HttpAudioError {
     Status(u16),
     Network,
     InvalidRange,
+    /// The server answered with words instead of a song.
+    NotAudio,
     Timeout,
     Cancelled,
 }
@@ -37,6 +40,16 @@ impl HttpAudioError {
         matches!(self, Self::Gone | Self::Expired)
     }
 
+    /// The server is away for a moment, and the song may go on after it.
+    pub fn passes(self) -> bool {
+        matches!(self, Self::Network | Self::Timeout | Self::Status(500..))
+    }
+
+    /// Nothing wrong with the server: the next song may play.
+    pub fn only_this_song(self) -> bool {
+        matches!(self, Self::NotAudio | Self::Status(400 | 404))
+    }
+
     pub fn rejects_url(self) -> bool {
         self.needs_refresh() || matches!(self, Self::Forbidden | Self::InvalidRange)
     }
@@ -45,19 +58,20 @@ impl HttpAudioError {
 impl std::fmt::Display for HttpAudioError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Forbidden => f.write_str("YouTube rejected the audio request (403). Try playing again"),
+            Self::Forbidden => f.write_str("The server rejected the audio request (403). Try playing again"),
             Self::Gone | Self::Expired => f.write_str("Audio link has expired"),
-            Self::RateLimited => f.write_str("YouTube rate-limited requests. Try again later"),
+            Self::RateLimited => f.write_str("Too many requests to the server. Try again later"),
             Self::Status(code) => {
-                write!(f, "YouTube audio server returned HTTP {code}. Try playing again")
+                write!(f, "The audio server returned HTTP {code}. Try playing again")
             }
             Self::Network => {
-                f.write_str("Could not reach the YouTube audio server. Check your network")
+                f.write_str("Could not reach the audio server. Check your network")
             }
             Self::InvalidRange => {
                 f.write_str("Invalid HTTP Range response (206 / Content-Range)")
             }
-            Self::Timeout => f.write_str("YouTube audio server timed out. Try playing again"),
+            Self::NotAudio => f.write_str("The server has no audio for this song"),
+            Self::Timeout => f.write_str("The audio server timed out. Try playing again"),
             Self::Cancelled => f.write_str("Audio request cancelled"),
         }
     }
@@ -116,11 +130,28 @@ pub struct HttpOpenOptions {
     pub retry_initial_403: bool,
 }
 
-pub struct RangeMediaSource {
+/// Where the song comes from.
+#[derive(Clone)]
+struct Origin {
     agent: ureq::Agent,
     url: String,
     headers: Vec<(String, String)>,
     expiry: Option<SystemTime>,
+}
+
+/// Pages on their way before they are needed.
+struct Ahead {
+    from: u64,
+    pages: crossbeam_channel::Receiver<Option<Vec<u8>>>,
+}
+
+/// So many at once: two seconds of the largest files there are.
+const AHEAD_PAGES: u64 = 4;
+
+pub struct RangeMediaSource {
+    origin: Origin,
+    reads_ahead: bool,
+    ahead: Option<Ahead>,
     total_len: Option<u64>,
     sequential: Option<Mutex<ureq::BodyReader<'static>>>,
     pos: u64,
@@ -182,11 +213,13 @@ impl RangeMediaSource {
             .timeout_per_read(Some(Duration::from_secs(10)))
             .build()
             .new_agent();
+        // A hi-res song needs several pages a second, and the user's own
+        // server may be slow or far away.
+        let reads_ahead = login::has_login(&url);
         let mut source = Self {
-            agent,
-            expiry: signed_expiry(&url),
-            url,
-            headers,
+            origin: Origin { agent, expiry: signed_expiry(&url), url, headers },
+            reads_ahead,
+            ahead: None,
             total_len: None,
             sequential: None,
             pos: 0,
@@ -197,7 +230,7 @@ impl RangeMediaSource {
         let mut delays = delays.iter();
         let mut response = loop {
             let time_left = check_open(cancel, deadline)?;
-            match source.request(0, end, Some(time_left.min(REQUEST_TIMEOUT))) {
+            match source.origin.request(0, end, Some(time_left.min(REQUEST_TIMEOUT))) {
                 Err(error)
                     if HttpAudioError::from_io(&error) == Some(HttpAudioError::Forbidden) =>
                 {
@@ -217,6 +250,11 @@ impl RangeMediaSource {
             }
         };
         check_open(cancel, deadline)?;
+        let header = |name| response.headers().get(name).and_then(|value| value.to_str().ok());
+        let kind = header("content-type").unwrap_or_default();
+        if ["application/json", "text/", "application/xml"].iter().any(|words| kind.starts_with(words)) {
+            return Err(HttpAudioError::NotAudio.into());
+        }
         if response.status().as_u16() == 200 {
             source.total_len = response
                 .headers()
@@ -235,6 +273,76 @@ impl RangeMediaSource {
         Ok(source)
     }
 
+    fn insert_page(&mut self, index: u64, data: Vec<u8>) {
+        if self.lru.len() == MAX_CACHED_PAGES
+            && let Some(old) = self.lru.pop_front()
+        {
+            self.cache.remove(&old);
+        }
+        self.cache.insert(index, data);
+        self.lru.push_back(index);
+    }
+
+    fn fetch_page(&mut self, index: u64) -> io::Result<&[u8]> {
+        if self.lru.back() != Some(&index) {
+            if !self.cache.contains_key(&index)
+                && let Some(ahead) = self.ahead.take_if(|ahead| (ahead.from..ahead.from + AHEAD_PAGES).contains(&index))
+            {
+                self.take_pages(ahead.from, ahead.pages.recv().ok().flatten());
+            }
+            if let Some(position) = self.lru.iter().position(|&page| page == index) {
+                self.lru.remove(position);
+                self.lru.push_back(index);
+            } else {
+                let data = self.origin.pages(index, 1, self.total_len.unwrap())?;
+                self.insert_page(index, data);
+            }
+        }
+        if self.reads_ahead {
+            self.read_ahead(index);
+        }
+        Ok(&self.cache[&index])
+    }
+
+    fn take_pages(&mut self, from: u64, data: Option<Vec<u8>>) {
+        for (index, page) in (from..).zip(data.iter().flat_map(|data| data.chunks(PAGE_SIZE))) {
+            if !self.cache.contains_key(&index) {
+                self.insert_page(index, page.to_vec());
+            }
+        }
+    }
+
+    fn read_ahead(&mut self, index: u64) {
+        if let Some(ahead) = &self.ahead {
+            let Ok(data) = ahead.pages.try_recv() else { return };
+            let from = ahead.from;
+            self.ahead = None;
+            self.take_pages(from, data);
+        }
+        let total = self.total_len.unwrap();
+        let missing = (index + 1..=index + 2).find(|page| !self.cache.contains_key(page));
+        let Some(from) = missing.filter(|page| page * (PAGE_SIZE as u64) < total) else {
+            return;
+        };
+        let origin = self.origin.clone();
+        let (tell, pages) = crossbeam_channel::bounded(1);
+        let worker = std::thread::Builder::new().name("audio-read-ahead".into());
+        let started = worker.spawn(move || {
+            // what fails here is asked for again when it is needed
+            let _ = tell.send(origin.pages(from, AHEAD_PAGES, total).ok());
+        });
+        self.ahead = started.is_ok().then_some(Ahead { from, pages });
+    }
+}
+
+impl Origin {
+    fn pages(&self, index: u64, count: u64, total: u64) -> io::Result<Vec<u8>> {
+        let start = index * PAGE_SIZE as u64;
+        let end = start.saturating_add(count * PAGE_SIZE as u64 - 1).min(total - 1);
+        let mut response = self.request(start, end, None)?;
+        Ok(read_range(&mut response, start, end, Some(total), || Ok(()))?.1)
+    }
+
     fn request(
         &self,
         start: u64,
@@ -250,8 +358,14 @@ impl RangeMediaSource {
         let mut req = self
             .agent
             .get(&self.url)
-            .header("Accept-Encoding", "identity")
-            .header("Range", &format!("bytes={start}-{end}"));
+            .header("Accept-Encoding", "identity");
+        if login::has_login(&self.url) {
+            req = req.header("User-Agent", login::USER_AGENT);
+        }
+        // How long a song gets that the server converts, it can only guess.
+        if !login::is_converted(&self.url) {
+            req = req.header("Range", &format!("bytes={start}-{end}"));
+        }
         for (key, value) in &self.headers {
             if !key.eq_ignore_ascii_case("accept-encoding") && !key.eq_ignore_ascii_case("range") {
                 req = req.header(key.as_str(), value.as_str());
@@ -283,32 +397,6 @@ impl RangeMediaSource {
         })
     }
 
-    fn insert_page(&mut self, index: u64, data: Vec<u8>) {
-        if self.lru.len() == MAX_CACHED_PAGES
-            && let Some(old) = self.lru.pop_front()
-        {
-            self.cache.remove(&old);
-        }
-        self.cache.insert(index, data);
-        self.lru.push_back(index);
-    }
-
-    fn fetch_page(&mut self, index: u64) -> io::Result<&[u8]> {
-        if self.lru.back() == Some(&index) {
-            return Ok(&self.cache[&index]);
-        }
-        if let Some(position) = self.lru.iter().position(|&page| page == index) {
-            self.lru.remove(position);
-            self.lru.push_back(index);
-        } else {
-            let start = index * PAGE_SIZE as u64;
-            let end = start.saturating_add(PAGE_SIZE as u64 - 1);
-            let mut response = self.request(start, end.min(self.total_len.unwrap() - 1), None)?;
-            let (_, data) = read_range(&mut response, start, end, self.total_len, || Ok(()))?;
-            self.insert_page(index, data);
-        }
-        Ok(&self.cache[&index])
-    }
 }
 
 fn read_range(
@@ -762,6 +850,63 @@ pub(crate) mod tests {
         source.read_to_end(&mut received).unwrap();
         assert_eq!(received, expected);
         assert_eq!(server.requests().len(), 1);
+    }
+
+    #[test]
+    fn the_users_server_is_asked_ahead_and_asked_again_if_that_fails() {
+        for broken in [false, true] {
+            let data: Vec<u8> = (0..9 * PAGE_SIZE + 77).map(|at| (at / 1000) as u8).collect();
+            let expected = data.clone();
+            let server = Server::start(move |request| {
+                let (start, end) = range(request);
+                if broken && end - start >= PAGE_SIZE {
+                    return response("502 Bad Gateway", "", b"");
+                }
+                ranged_response(&data, request)
+            });
+            let url = format!("{}/rest/stream.view?id=1&format=raw", server.url);
+            let mut source = RangeMediaSource::open(url, Vec::new(), None).unwrap();
+            let mut received = vec![0; 1];
+            source.read_exact(&mut received).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while server.requests().len() < 2 {
+                assert!(Instant::now() < deadline, "nothing is asked for ahead");
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(range(&server.requests()[1]), (PAGE_SIZE, 5 * PAGE_SIZE - 1));
+            source.read_to_end(&mut received).unwrap();
+            assert!(received == expected);
+            if !broken {
+                let asked: Vec<_> = server.requests().iter().map(|request| range(request).0 / PAGE_SIZE).collect();
+                assert_eq!(asked, [0, 1, 5, 9], "every page once");
+            }
+            source.seek(SeekFrom::Start(3)).unwrap();
+            source.read_exact(&mut received[..1]).unwrap();
+            assert_eq!(received[0], expected[3]);
+        }
+    }
+
+    #[test]
+    fn a_converted_song_has_no_parts_and_words_are_no_song() {
+        let server = Server::start(|request| {
+            assert!(!request.to_ascii_lowercase().contains("range:"));
+            if request.contains("id=gone") {
+                return response("200 OK", "Content-Type: application/json\r\n", b"{}");
+            }
+            // as Airsonic: a guess at the length, as if it knew
+            response("200 OK", "Content-Type: audio/mpeg\r\n", &[7; 500])
+        });
+        let open = |id: &str| {
+            let url = format!("{}/rest/stream.view?id={id}&format=mp3&maxBitRate=320", server.url);
+            RangeMediaSource::open(url, Vec::new(), None)
+        };
+        let mut source = open("1").unwrap();
+        assert!(!source.is_seekable());
+        let mut received = Vec::new();
+        source.read_to_end(&mut received).unwrap();
+        assert_eq!(received.len(), 500);
+        let error = open("gone").err().unwrap();
+        assert_eq!(HttpAudioError::from_io(&error), Some(HttpAudioError::NotAudio));
     }
 
     #[test]

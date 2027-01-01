@@ -15,6 +15,7 @@ pub mod sc;
 pub mod secret_file;
 pub mod spotify;
 pub mod stream;
+pub mod subsonic;
 pub mod types;
 pub mod yt;
 

@@ -27,6 +27,7 @@ pub enum HitAction {
     Progress,
     Tab(SourceTab),
     ListSection(crate::core::sc::model::ScSection),
+    ServerSection(crate::app::subsonic::Section),
     LocalTab(LocalView),
     LocalBreadcrumb(usize),
     PlayFolder,

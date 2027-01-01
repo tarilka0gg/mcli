@@ -15,6 +15,7 @@ mod sc_view;
 pub mod settings;
 mod shm_image;
 mod spotify_view;
+mod subsonic_view;
 mod youtube_view;
 pub mod terminal_graphics;
 pub mod text_input;
@@ -105,6 +106,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         spotify_view::draw_dialog(frame, app, area);
     } else if app.yt.dialog.is_some() {
         youtube_view::draw_dialog(frame, app, area);
+    } else if app.sub.dialog.is_some() {
+        subsonic_view::draw_dialog(frame, app, area);
     } else if app.show_folder_picker {
         draw_folder_picker(frame, app, area);
     } else if let Some(dialog) = &app.lyrics_attachment {
@@ -126,7 +129,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
     let dim = Style::new().fg(Color::Rgb(150, 161, 181));
     // Where the tabs start, and after them the button for playlists.
-    const STARTS: [u16; 5] = [0, 14, 28, 40, 52];
+    const STARTS: [u16; 6] = [0, 14, 28, 40, 52, 65];
     let tabs = app.tabs();
     let after = STARTS[tabs.len().max(3)];
     for (index, tab) in tabs.into_iter().enumerate() {
@@ -154,6 +157,8 @@ fn draw_source_header(frame: &mut Frame, app: &mut App, area: Rect) {
         SourceTab::Spotify => app.spotify.visible_len().to_string(),
         SourceTab::YouTube if app.yt.is_busy() => "Loading…".into(),
         SourceTab::YouTube => app.yt.visible_len().to_string(),
+        SourceTab::Subsonic if app.sub.is_busy() => "Loading…".into(),
+        SourceTab::Subsonic => app.sub.visible_len().to_string(),
     };
     let width = icons::cells(&count);
     if area.width >= after.saturating_add(width) {
@@ -248,6 +253,7 @@ fn tab_name(tab: SourceTab) -> &'static str {
         SourceTab::SoundCloud => "SoundCloud",
         SourceTab::Spotify => "Spotify",
         SourceTab::YouTube => "YouTube",
+        SourceTab::Subsonic => "Subsonic",
     }
 }
 

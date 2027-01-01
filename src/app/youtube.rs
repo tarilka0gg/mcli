@@ -583,9 +583,10 @@ mod tests {
         for _ in 0..50 {
             rig.press(KeyCode::Down);
         }
-        for letter in "SAPISID=secret".chars() {
+        for letter in "SAPISID=".chars() {
             rig.press(KeyCode::Char(letter));
         }
+        ui::input::handle_event(&mut rig.app, Event::Paste("secret\n".into()));
         let screen = rig.screen();
         assert!(screen.contains("**************") && !screen.contains("secret"), "{screen}");
         rig.press(KeyCode::Enter);

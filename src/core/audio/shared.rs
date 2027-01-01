@@ -102,11 +102,16 @@ impl OutputSharedState {
         self.transition_gate.load(Ordering::Acquire) == token | CONSUMED
     }
 
-    pub(super) fn accept_block(&self, block: &PcmBlock) -> bool {
+    /// `passed`: the last handover that was gone through. The blocks behind
+    /// it belong to the song that plays now, whatever comes after it.
+    pub(super) fn accept_block(&self, block: &PcmBlock, passed: &mut u64) -> bool {
         let Some(transition) = block.transition else {
             return true;
         };
-        self.current_queue_revision() == transition.queue_revision
+        if *passed == transition.token {
+            return true;
+        }
+        let accepted = self.current_queue_revision() == transition.queue_revision
             && self
                 .transition_gate
                 .compare_exchange(
@@ -115,7 +120,11 @@ impl OutputSharedState {
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 )
-                .is_ok()
+                .is_ok();
+        if accepted {
+            *passed = transition.token;
+        }
+        accepted
     }
 
     pub fn set_volume(&self, v: f32) {
@@ -226,6 +235,7 @@ impl SharedOutput {
             block_frame_idx: 0,
             dsp: OutputDsp::new(sample_rate),
             was_starved: false,
+            passed: 0,
         };
 
         let (error_tx, errors) = bounded(1);
@@ -369,6 +379,7 @@ struct CallbackState {
     block_frame_idx: usize,
     dsp: OutputDsp,
     was_starved: bool,
+    passed: u64,
 }
 
 impl CallbackState {
@@ -399,7 +410,7 @@ impl CallbackState {
 
             match self.cons.try_pop() {
                 Some(b) => {
-                    if b.generation != active_gen || !self.shared.accept_block(&b) {
+                    if b.generation != active_gen || !self.shared.accept_block(&b, &mut self.passed) {
                         continue;
                     }
                     if b.is_track_end {
@@ -584,6 +595,29 @@ mod tests {
     use ringbuf::{HeapRb, traits::Split};
 
     #[test]
+    fn a_handover_called_off_takes_all_of_its_blocks_with_it() {
+        let shared = OutputSharedState::new(0.0);
+        let mut queue = crate::core::queue::QueueState::default();
+        queue.replace(vec![(2, crate::core::queue::QueueSource::Local)], 0);
+        let block = |token| PcmBlock { transition: queue.transition(0, token), ..PcmBlock::default() };
+        shared.set_queue_revision(queue.revision);
+        let (first, second) = (block(5), block(6));
+        let mut passed = 0;
+        assert!(shared.arm_transition(first.transition.unwrap()));
+        shared.set_queue_revision(queue.revision + 1);
+        assert!(!shared.accept_block(&first, &mut passed));
+        assert!(!shared.accept_block(&first, &mut passed), "nor the ones behind it");
+
+        shared.set_queue_revision(queue.revision);
+        assert!(shared.arm_transition(second.transition.unwrap()));
+        assert!(shared.accept_block(&second, &mut passed));
+        // the song that plays is not cut by what happens to the queue now
+        shared.set_queue_revision(queue.revision + 1);
+        assert!(shared.accept_block(&second, &mut passed));
+        assert!(!shared.accept_block(&first, &mut passed));
+    }
+
+    #[test]
     fn ten_percent_volume_still_drives_both_visualizers() {
         let (mut output, cons) = HeapRb::new(FFT_SIZE / BLOCK_FRAMES).split();
         let (analysis_prod, analysis_cons) = HeapRb::new(FFT_SIZE).split();
@@ -599,6 +633,7 @@ mod tests {
             block_frame_idx: 0,
             dsp: OutputDsp::new(48_000),
             was_starved: false,
+            passed: 0,
         };
         for start in (0..FFT_SIZE).step_by(BLOCK_FRAMES) {
             let mut block = PcmBlock {

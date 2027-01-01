@@ -1,5 +1,6 @@
 use crate::core::sc::model::ScTrackItem;
 use crate::core::spotify::model::SpTrack;
+use crate::core::subsonic::model::SubSong;
 use crate::core::yt::model::YtTrack;
 use crate::core::types::{RepeatMode, RequestId, TrackId, TrackMeta};
 use rand::Rng;
@@ -25,6 +26,7 @@ pub enum QueueSource {
     SoundCloud(ScTrackItem),
     Spotify(SpTrack),
     YouTube(YtTrack),
+    Subsonic(SubSong),
 }
 
 /// serde has no `Arc` without a feature.

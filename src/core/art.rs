@@ -473,7 +473,13 @@ fn load_cover_for_source(
             ..
         } => {
             if let Some(img) = load_http_picture(url) {
-                return (CoverTexture::from_image(track_id, &img), Some(url.clone()));
+                // the address of a cover on the user's own server has the login in it
+                let shown = if crate::core::subsonic::login::has_login(url) {
+                    write_media_cover(track_id, &img)
+                } else {
+                    Some(url.clone())
+                };
+                return (CoverTexture::from_image(track_id, &img), shown);
             }
         }
         TrackSource::HttpVod {
@@ -531,7 +537,11 @@ fn load_http_picture(url: &str) -> Option<DynamicImage> {
         .user_agent("term-player/0.1")
         .build()
         .new_agent();
-    let mut resp = agent.get(url).call().ok()?;
+    let mut request = agent.get(url);
+    if crate::core::subsonic::login::has_login(url) {
+        request = request.header("User-Agent", crate::core::subsonic::login::USER_AGENT);
+    }
+    let mut resp = request.call().ok()?;
     let mut bytes = Vec::new();
     use std::io::Read;
     resp.body_mut()

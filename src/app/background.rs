@@ -20,6 +20,7 @@ impl App {
             SourceTab::SoundCloud => self.sc.visible_len() > 0,
             SourceTab::Spotify => self.spotify.visible_len() > 0,
             SourceTab::YouTube => self.yt.visible_len() > 0,
+            SourceTab::Subsonic => self.sub.visible_len() > 0,
         };
         Snapshot {
             track_id: entry.map(|entry| entry.id.media_track_id()),

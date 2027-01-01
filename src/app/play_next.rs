@@ -20,6 +20,7 @@ impl App {
             QueueSource::SoundCloud(item) => return sc_key(&item.number()),
             QueueSource::Spotify(song) => return song.uri(),
             QueueSource::YouTube(song) => return format!("youtube:{}", song.id),
+            QueueSource::Subsonic(song) => return format!("subsonic:{}:{}", song.server, song.id),
             QueueSource::Local => self.local_track(id),
             QueueSource::ImportedLocal(track) => Some(&**track),
         };
@@ -53,6 +54,10 @@ impl App {
                 }
                 YtShown::Playlists(_) => None,
             },
+            SourceTab::Subsonic => {
+                let song = self.sub.song_under_cursor()?;
+                Some((song.track_id(), QueueSource::Subsonic(song.clone())))
+            }
         }
     }
 
@@ -91,6 +96,7 @@ impl App {
             QueueSource::SoundCloud(song) => &song.title,
             QueueSource::Spotify(song) => &song.title,
             QueueSource::YouTube(song) => &song.title,
+            QueueSource::Subsonic(song) => &song.title,
             QueueSource::ImportedLocal(track) => &track.title,
             QueueSource::Local => match self.local_track(id) {
                 Some(track) => &track.title,

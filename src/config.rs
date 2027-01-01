@@ -48,6 +48,9 @@ pub struct AppConfig {
     pub tab_views: [PlayerView; 2],
     pub spotify_view: PlayerView,
     pub youtube_view: PlayerView,
+    pub subsonic_view: PlayerView,
+    /// Tell the music server what plays, for its history.
+    pub subsonic_scrobble: bool,
     pub spotify_player: SpotifyPlayer,
     /// The user's own app at developer.spotify.com.
     pub spotify_client_id: String,
@@ -111,6 +114,8 @@ impl<'de> Deserialize<'de> for AppConfig {
             active_tab,
             spotify_view,
             youtube_view,
+            subsonic_view,
+            subsonic_scrobble,
             spotify_player,
             spotify_client_id,
             local_view,
@@ -169,6 +174,8 @@ impl Default for AppConfig {
             tab_views: [PlayerView::Split; 2],
             spotify_view: PlayerView::Split,
             youtube_view: PlayerView::Split,
+            subsonic_view: PlayerView::Split,
+            subsonic_scrobble: true,
             spotify_player: SpotifyPlayer::BuiltIn,
             spotify_client_id: String::new(),
             local_view: LocalView::Tracks,
@@ -194,6 +201,7 @@ impl AppConfig {
             SourceTab::SoundCloud => &mut self.tab_views[1],
             SourceTab::Spotify => &mut self.spotify_view,
             SourceTab::YouTube => &mut self.youtube_view,
+            SourceTab::Subsonic => &mut self.subsonic_view,
         }
     }
 }
@@ -336,6 +344,8 @@ fn merge_config_changes(saved: &mut AppConfig, previous: &AppConfig, current: &A
         active_tab,
         spotify_view,
         youtube_view,
+        subsonic_view,
+        subsonic_scrobble,
         spotify_player,
         spotify_client_id,
         local_view,

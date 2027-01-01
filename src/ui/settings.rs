@@ -19,6 +19,8 @@ pub enum SettingsAction {
     AutoSave,
     LockedFromYouTube,
     YouTubeAccount,
+    SubsonicAccount,
+    SubsonicScrobble,
     SpotifyAccount,
     SpotifyPlayer,
     SoloistSetup,
@@ -257,6 +259,24 @@ fn rows(app: &App) -> Vec<Row> {
         ),
     ));
 
+    rows.push(Row::section("Music server"));
+    rows.push(Row::action(
+        SettingsAction::SubsonicAccount,
+        match &app.sub.login {
+            Some(login) => format!("Account · {}", login.name()),
+            None => "Sign in (Navidrome, Subsonic)".into(),
+        },
+    ));
+    if app.sub.login.is_some() {
+        rows.push(Row::action(
+            SettingsAction::SubsonicScrobble,
+            format!(
+                "Tell the server what plays · {}",
+                enabled_label(app.config.subsonic_scrobble)
+            ),
+        ));
+    }
+
     rows.push(Row::section("YouTube Music"));
     rows.push(Row::action(
         SettingsAction::YouTubeAccount,
@@ -411,6 +431,8 @@ pub fn activate(app: &mut App, action: SettingsAction) {
         SettingsAction::AutoSave => app.toggle_auto_save(),
         SettingsAction::LockedFromYouTube => app.toggle_locked_from_youtube(),
         SettingsAction::YouTubeAccount => app.open_youtube_dialog(),
+        SettingsAction::SubsonicAccount => app.open_subsonic_dialog(),
+        SettingsAction::SubsonicScrobble => app.toggle_subsonic_scrobble(),
         SettingsAction::SpotifyAccount => app.open_spotify_dialog(),
         SettingsAction::SpotifyPlayer => app.cycle_spotify_player(),
         SettingsAction::SoloistSetup => app.open_soloist_dialog(),

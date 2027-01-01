@@ -324,6 +324,8 @@ pub enum SourceTab {
     /// Only shown while signed in, as the next.
     Spotify,
     YouTube,
+    /// The user's own server.
+    Subsonic,
 }
 
 /// What plays Spotify songs.

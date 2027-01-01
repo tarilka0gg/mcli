@@ -77,6 +77,7 @@ impl SharedOutput {
             block_frame_idx: 0,
             dsp: OutputDsp::new(SAMPLE_RATE),
             was_starved: false,
+            passed: 0,
         };
         output.writer = Some(
             thread::Builder::new()

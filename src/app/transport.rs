@@ -41,6 +41,14 @@ const RENEW_AFTER: [Duration; 4] = [
     Duration::from_secs(6),
 ];
 
+/// The user's own server is asked for about a minute: it restarts, or the
+/// network comes back after the computer slept.
+const SERVER_TRIES: usize = 9;
+
+fn wait_for_server(tries: usize) -> Duration {
+    Duration::from_secs((2 * tries as u64).min(10))
+}
+
 /// Then something else is wrong (folder or drive gone): stop and say so.
 const MAX_SKIPS: u8 = 5;
 
@@ -136,6 +144,7 @@ impl App {
     pub(super) fn open_current_with(&mut self, intent: OpenIntent) {
         self.transport = Transport::default();
         self.spotify.interrupt();
+        self.sub.listening = None;
         let Some(entry) = self.queue.current().cloned() else {
             return;
         };
@@ -154,6 +163,7 @@ impl App {
             }
             QueueSource::Spotify(song) => self.open_spotify_song(&entry, song, intent),
             QueueSource::YouTube(song) => self.open_youtube_song(&entry, song, intent),
+            QueueSource::Subsonic(song) => self.open_subsonic_song(&entry, song, intent),
         }
     }
 
@@ -232,10 +242,22 @@ impl App {
             self.transport.pause_requested = None;
             self.pending_stream_meta = None;
         }
-        let message = error.to_string();
+        let message = match self.queue.current().map(|entry| &entry.source) {
+            Some(QueueSource::Subsonic(song))
+                if song.converted() && matches!(error, DecodeError::Format(_)) =>
+            {
+                let format = song.format.to_uppercase();
+                format!("mcli does not play {format}, and the server did not convert it")
+            }
+            _ => error.to_string(),
+        };
         if let Some(skipped) = self.transport.skipped
             && skipped < MAX_SKIPS
-            && !matches!(error, DecodeError::Http(_) | DecodeError::Refused(_))
+            && match &error {
+                DecodeError::Http(error) => error.only_this_song(),
+                DecodeError::Refused(_) => false,
+                DecodeError::Format(_) | DecodeError::Other(_) => true,
+            }
             && self
                 .queue
                 .current()
@@ -257,8 +279,18 @@ impl App {
                 && matches!(&meta.source, TrackSource::HttpVod { url, .. } if url.contains(".googlevideo.com/"))
         });
         let refused = matches!(error, DecodeError::Http(error) if error.rejects_url());
+        // A song that never played stops at once.
+        let played = self.transport.opened_entry.is_some() || self.transport.renewed.is_some();
+        let lost = played
+            && matches!(error, DecodeError::Http(error) if error.passes())
+            && self.queue.current().is_some_and(|entry| matches!(entry.source, QueueSource::Subsonic(_)));
         let times = self.transport.renewed.map_or(0, |(times, _)| times);
-        let Some(&wait) = RENEW_AFTER.get(times).filter(|_| from_youtube && refused) else {
+        let wait = if lost {
+            (times < SERVER_TRIES).then(|| wait_for_server(times))
+        } else {
+            RENEW_AFTER.get(times).copied().filter(|_| from_youtube && refused)
+        };
+        let Some(wait) = wait else {
             return false;
         };
         let now = Instant::now();
@@ -274,7 +306,11 @@ impl App {
         self.transport.opened_entry = None;
         self.transport.pending_seek = None;
         if !wait.is_zero() {
-            self.set_status("YouTube refuses this part of the song, trying again…");
+            self.set_status(if lost {
+                "The music server does not answer, trying again…"
+            } else {
+                "YouTube refuses this part of the song, trying again…"
+            });
         }
         true
     }
@@ -305,6 +341,7 @@ impl App {
                 self.ask_for_sc_song(entry.id, item, Version::Any, intent);
             }
             QueueSource::YouTube(song) => self.open_youtube_song(&entry, song, intent),
+            QueueSource::Subsonic(song) => self.open_subsonic_song(&entry, song, intent),
             _ => {}
         }
     }
@@ -366,6 +403,7 @@ impl App {
                 self.queued_local(entry).map(Playable::from)
             }
             QueueSource::Spotify(song) => self.spotify_ahead(song),
+            QueueSource::Subsonic(song) => self.subsonic_ahead(song),
             QueueSource::SoundCloud(_) | QueueSource::YouTube(_) => None,
         });
         match playable {
@@ -407,9 +445,15 @@ impl App {
         else {
             return false;
         };
-        if let QueueSource::Spotify(song) = &entry.source {
-            self.stream_now_playing = Some(song.to_meta(Default::default()));
+        let entry = entry.clone();
+        match &entry.source {
+            QueueSource::Spotify(song) => {
+                self.stream_now_playing = Some(song.to_meta(Default::default()));
+            }
+            QueueSource::Subsonic(song) => self.subsonic_plays(song),
+            _ => {}
         }
+        self.sub.listening = None;
         if let Some((request_id, _)) = self.transport.active_open {
             self.transport.active_open = Some((request_id, entry.id));
         }

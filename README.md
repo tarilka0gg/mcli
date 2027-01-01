@@ -1,6 +1,6 @@
 # mcli
 
-A terminal music player for your own music folder, SoundCloud and (experimental) YouTube Music and Spotify, written in Rust.
+A terminal music player for your own music folder, your own music server (Navidrome, Subsonic), SoundCloud and (experimental) YouTube Music and Spotify, written in Rust.
 
 mcli plays your local library, streams SoundCloud, and keeps a copy of everything you listen to on disk. It is built to stay light while it plays: a spinning ASCII cover at full frame rate costs a few percent of one core, and an idle player sleeps.
 
@@ -39,6 +39,7 @@ The command is `music`.
 - **Local library.** Opens `~/Music` by default (or any folder you give it), indexes it at once and remembers where you were. Rows show the title first and the artist on the right.
 - **SoundCloud.** Search, stream, your likes and your playlists. Log in once by pasting your `oauth_token` cookie.
 - **Go+ and locked songs.** SoundCloud gives many label songs only to its own apps. mcli then plays the same song from YouTube and says so; `Y` takes another version. See [Songs SoundCloud keeps to itself](#songs-soundcloud-keeps-to-itself).
+- **Your own music server.** Navidrome, gonic, Airsonic and others with the Subsonic or OpenSubsonic API: search, starred, playlists, albums and artists, in original quality and without gaps. Its tab appears only after you sign in. See [Music server](#music-server).
 - **YouTube Music (experimental).** Search, your liked songs and your playlists, with the login your browser already has. Its tab appears only after you sign in. See [YouTube Music](#youtube-music-experimental).
 - **Spotify (experimental).** Search, your liked songs and your playlists, for accounts with Premium. Its tab appears only after you sign in. See [Spotify](#spotify-experimental).
 - **Keeps what you play.** Every SoundCloud track you play is saved into your music folder, tagged and with its cover embedded.
@@ -114,7 +115,7 @@ music ~/Music    # a specific folder
 | `A` | Play next: the selected song comes after the one that plays, from any list. Several play in the order you chose them, before the rest of the queue, also shuffled |
 | `W` | Up next: the songs to come in the order they play, also shuffled. `Enter` jumps to one, `A` plays it next, `Delete` takes it out of the queue (not off the disk) |
 | `C` | Show the playing track in the list (leaves folders and search) |
-| `1` `2` `3` `4` | Local / SoundCloud / then Spotify and YouTube Music, each once signed in |
+| `1` … `5` | Local / SoundCloud / then Spotify, YouTube Music and your music server, each once signed in |
 | `F1` `F2` `F3` `F4` | All tracks / albums / artists / folders as playlists (`F5` plays a whole folder, or everything of an artist) |
 | `/` `S` | Search / sort (`Shift+S` reverses) |
 | `X` `R` | Shuffle (the whole list, each song once) / repeat (off, all, one) |
@@ -129,7 +130,7 @@ music ~/Music    # a specific folder
 | `D` | On the SoundCloud tab: download likes and playlists |
 | `Y` | A SoundCloud song that plays from YouTube: take another version, and keep it |
 | `T` | Attach lyrics to a local track |
-| `O` | Settings (folder, output, equalizer, SoundCloud, YouTube Music, Spotify, Discord) |
+| `O` | Settings (folder, output, equalizer, SoundCloud, music server, YouTube Music, Spotify, Discord) |
 | `?` `Q` | Help / quit |
 
 Media keys work through MPRIS: `playerctl --player=music_cli play-pause`.
@@ -163,6 +164,20 @@ Auto-save can be switched off in Settings › SoundCloud or with `"auto_save_pla
 Some songs are a 30-second preview without Go+, encrypted for SoundCloud's own apps (with Go+ too), or blocked in your country. In the lists they have a small `yt`. mcli does not break the encryption. It looks for the same recording on YouTube: title, artist and length must agree, the label's own upload comes first, and remixes, covers, live, slowed and sped-up versions are left out. If nothing fits, it says so instead of playing something else.
 
 The song's name is sent to YouTube for this, without any login. What was found is kept in `~/.config/term-player/youtube-songs.json`, so each song is searched for once. These songs are only played, not saved. Settings › SoundCloud, or `"locked_from_youtube": false` in `config.json`, switches it off.
+
+## Music server
+
+Settings (`O`) › Music server › *Sign in*: the address, like `music.example.com` or `192.168.1.5:4533`, your user and your password. To sign in with an API key (OpenSubsonic servers such as Navidrome), leave the user empty and give the key as the password.
+
+`F1` search, `F2` starred, `F3` playlists, `F4` albums, `F6` artists, `F5` refresh; `Enter` opens an album, artist or playlist, `Esc` goes back.
+
+- Songs come as the files they are, so FLAC up to hi-res stays lossless, seeking works, and albums play without gaps. What mcli cannot decode (WMA, APE, WavPack, AIFF …) it asks the server to convert to MP3; those songs cannot be seeked in.
+- Lyrics come from the server first, then from the usual places.
+- mcli tells the server what plays, for its history, play counts and Last.fm if set up there. Settings › Music server switches that off.
+- The password is not stored: only a hash made for mcli, in `~/.config/term-player/subsonic-session`, readable only by you. Servers that cannot check a hash (users from LDAP) need the password itself, which is then stored there. Treat the file like a password.
+- With `http://` nothing is encrypted: fine at home or in a VPN, not over the internet. A certificate must be one that computers trust, such as Let's Encrypt's.
+
+Tested with Navidrome 0.66, gonic 0.23 and Airsonic-Advanced. One server at a time; starring songs and editing playlists is not possible from mcli yet.
 
 ## YouTube Music (experimental)
 

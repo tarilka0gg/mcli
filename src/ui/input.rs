@@ -52,6 +52,10 @@ pub fn handle_event(app: &mut App, evt: Event) {
                 input.insert(&text);
             } else if let Some(input) = spotify_input(app) {
                 input.insert(text.trim());
+            } else if let Some(input) = subsonic_input(app) {
+                input.insert(text.trim());
+            } else if let Some(input) = youtube_input(app) {
+                input.insert(text.trim());
             } else if let Some(edit) = app.settings.edit.as_mut() {
                 edit.input.insert(&text);
             } else if app.show_folder_picker {
@@ -144,6 +148,12 @@ fn handle_key(app: &mut App, key: KeyEvent) {
 
     if app.yt.dialog.is_some() {
         handle_youtube_key(app, key);
+        app.hitboxes.invalidate();
+        return;
+    }
+
+    if app.sub.dialog.is_some() {
+        handle_subsonic_key(app, key);
         app.hitboxes.invalidate();
         return;
     }
@@ -284,6 +294,21 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
     }
 
+    if app.active_tab == SourceTab::Subsonic
+        && app.view_mode == PlayerView::Split
+        && let KeyCode::F(number) = code
+    {
+        use crate::app::subsonic::Section;
+        if number == 5 {
+            app.subsonic_refresh();
+            return;
+        }
+        if let Some(section) = Section::ALL.into_iter().find(|section| section.key() == number) {
+            app.set_subsonic_section(section);
+            return;
+        }
+    }
+
     match code {
         KeyCode::Char('q') | KeyCode::Char('Q') => app.should_quit = true,
         KeyCode::Char('?' | ',') => {
@@ -314,6 +339,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 && app.yt.open.is_some()
             {
                 app.youtube_back();
+            } else if app.active_tab == SourceTab::Subsonic && app.subsonic_back() {
             } else if !app.search_field().as_str().is_empty() {
                 app.search_field_mut().clear();
                 refresh_local_search(app);
@@ -333,6 +359,9 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                     SourceTab::SoundCloud => app.sc_back(),
                     SourceTab::Spotify => app.spotify_back(),
                     SourceTab::YouTube => app.youtube_back(),
+                    SourceTab::Subsonic => {
+                        app.subsonic_back();
+                    }
                 }
             }
         }
@@ -359,6 +388,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 SourceTab::SoundCloud => app.sc.selected = 0,
                 SourceTab::Spotify => app.spotify.selected = 0,
                 SourceTab::YouTube => app.yt.selected = 0,
+                SourceTab::Subsonic => app.sub.shown_mut().selected = 0,
             }
         }
         KeyCode::End => {
@@ -372,6 +402,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
                 }
                 SourceTab::Spotify => app.move_spotify_selection(isize::MAX),
                 SourceTab::YouTube => app.move_youtube_selection(isize::MAX),
+                SourceTab::Subsonic => app.move_subsonic_selection(isize::MAX),
                 _ => {}
             }
         }
@@ -412,12 +443,13 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('L') if app.active_tab == SourceTab::Spotify => app.open_spotify_dialog(),
         KeyCode::Char('L') if app.active_tab == SourceTab::YouTube => app.open_youtube_dialog(),
+        KeyCode::Char('L') if app.active_tab == SourceTab::Subsonic => app.open_subsonic_dialog(),
         KeyCode::Char('y' | 'Y') => app.another_version(),
         KeyCode::Delete if key.modifiers.is_empty() => app.delete_song(false),
         KeyCode::Char('u') => app.song_to_top(),
         KeyCode::Char('s') => app.cycle_sort(false),
         KeyCode::Char('S') => app.cycle_sort(true),
-        KeyCode::Char(number @ '1'..='4') => {
+        KeyCode::Char(number @ '1'..='5') => {
             app.switch_to_tab_number(usize::from(number as u8 - b'1'));
         }
         _ => {}
@@ -472,17 +504,50 @@ fn handle_spotify_key(app: &mut App, key: KeyEvent) {
     }
 }
 
+fn subsonic_input(app: &mut App) -> Option<&mut super::text_input::TextField> {
+    use crate::app::subsonic::SubDialog;
+    match app.sub.dialog.as_mut()? {
+        SubDialog::SignIn { fields, focus, busy: false, .. } => Some(&mut fields[*focus]),
+        _ => None,
+    }
+}
+
+fn handle_subsonic_key(app: &mut App, key: KeyEvent) {
+    use crate::app::subsonic::{FIELDS, SubDialog};
+    if let Some(input) = subsonic_input(app) {
+        input.handle_key(key);
+    }
+    let code = command_key(key);
+    let step = match code {
+        Some(KeyCode::Down | KeyCode::Tab) if !key.modifiers.contains(KeyModifiers::SHIFT) => 1,
+        Some(KeyCode::Up | KeyCode::BackTab | KeyCode::Tab) => FIELDS - 1,
+        _ => 0,
+    };
+    if let Some(SubDialog::SignIn { focus, busy: false, .. }) = &mut app.sub.dialog {
+        *focus = (*focus + step) % FIELDS;
+    }
+    let account = matches!(app.sub.dialog, Some(SubDialog::Account));
+    match code {
+        Some(KeyCode::Esc) => app.close_subsonic_dialog(),
+        Some(KeyCode::Enter) => app.submit_subsonic_dialog(),
+        Some(KeyCode::Char('X')) if account => app.sign_out_of_subsonic(),
+        _ => {}
+    }
+}
+
+fn youtube_input(app: &mut App) -> Option<&mut super::text_input::TextField> {
+    use crate::app::youtube::YtDialog;
+    match app.yt.dialog.as_mut()? {
+        YtDialog::Source { found, selected, input, busy: false, .. } if *selected == found.len() => {
+            Some(input)
+        }
+        _ => None,
+    }
+}
+
 fn handle_youtube_key(app: &mut App, key: KeyEvent) {
     use crate::app::youtube::YtDialog;
-    if let Some(YtDialog::Source {
-        found,
-        selected,
-        input,
-        busy: false,
-        ..
-    }) = &mut app.yt.dialog
-        && *selected == found.len()
-    {
+    if let Some(input) = youtube_input(app) {
         input.handle_key(key);
     }
     let account = matches!(app.yt.dialog, Some(YtDialog::Account));
@@ -578,6 +643,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                 app.set_youtube_section(section)
             }
             HitAction::ListSection(section) => app.set_sc_section(section),
+            HitAction::ServerSection(section) => app.set_subsonic_section(section),
             HitAction::LocalTab(view) => app.switch_local_view(view),
             HitAction::LocalBreadcrumb(depth) => app.go_to_local_depth(depth),
             HitAction::PlayFolder => app.play_local_folder(),

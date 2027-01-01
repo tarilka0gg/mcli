@@ -7,6 +7,7 @@ pub mod playlists;
 pub mod sc;
 mod songs;
 pub mod spotify;
+pub mod subsonic;
 mod transport;
 mod up_next;
 pub mod youtube;
@@ -14,6 +15,7 @@ pub mod youtube;
 use self::local::{LocalRow, LocalState};
 use self::sc::ScState;
 use self::spotify::SpotifyState;
+use self::subsonic::SubState;
 use self::youtube::YtState;
 use self::transport::Transport;
 use crate::config::{
@@ -117,6 +119,7 @@ pub struct App {
     sc_req_tx: Sender<crate::core::sc::worker::ScRequest>,
     pub spotify: SpotifyState,
     pub yt: YtState,
+    pub sub: SubState,
     savers: crate::core::autosave::Savers,
     sc_res_rx: Receiver<crate::core::sc::worker::ScResponse>,
     pending_stream_meta: Option<TrackMeta>,
@@ -162,9 +165,11 @@ impl App {
         let (mut config, config_error) = load_config();
         let spotify_account = SpotifyState::saved_account(&crate::config::app_data_dir());
         let yt_account = YtState::saved_account(&crate::config::app_data_dir());
+        let sub_login = SubState::saved_login(&crate::config::app_data_dir());
         let signed_out = match config.active_tab {
             SourceTab::Spotify => spotify_account.is_none(),
             SourceTab::YouTube => yt_account.is_none(),
+            SourceTab::Subsonic => sub_login.is_none(),
             SourceTab::Local | SourceTab::SoundCloud => false,
         };
         if signed_out {
@@ -210,6 +215,7 @@ impl App {
             .send(AudioCommand::SetEqualizer(app.config.equalizer));
         app.spotify.account = spotify_account;
         app.yt.account = yt_account;
+        app.sub.login = sub_login;
         app.refresh_discord();
         app.terminal_compatibility = terminal_compatibility;
         app.library_startup = library_startup;
@@ -284,6 +290,7 @@ impl App {
             sc_res_rx,
             spotify: SpotifyState::new(crate::config::app_data_dir()),
             yt: YtState::new(crate::config::app_data_dir()),
+            sub: SubState::new(crate::config::app_data_dir()),
             savers: crate::core::autosave::spawn_savers(crate::config::app_data_dir()),
             config,
             config_save_error: None,
@@ -460,10 +467,12 @@ impl App {
         self.poll_sc();
         self.poll_spotify();
         self.poll_youtube();
+        self.poll_subsonic();
         self.poll_playlist_import();
         self.snapshot = self.player_snapshot();
         self.refresh_pause_request();
         self.follow_song();
+        self.follow_listening();
         let mut refresh_library = false;
         while let Ok(event) = self.savers.events.try_recv() {
             match event {
@@ -731,6 +740,7 @@ impl App {
                 self.yt.selected = selected;
                 found
             }
+            QueueSource::Subsonic(song) => self.select_subsonic_song(&song),
         }
     }
 
@@ -747,6 +757,7 @@ impl App {
             Some(QueueSource::SoundCloud(_)) => SourceTab::SoundCloud,
             Some(QueueSource::Spotify(_)) => SourceTab::Spotify,
             Some(QueueSource::YouTube(_)) => SourceTab::YouTube,
+            Some(QueueSource::Subsonic(_)) => SourceTab::Subsonic,
         };
         self.switch_tab(tab);
         self.show_split();
@@ -936,6 +947,7 @@ impl App {
             || self.sc.auth_dialog.is_some()
             || self.spotify.dialog.is_some()
             || self.yt.dialog.is_some()
+            || self.sub.dialog.is_some()
             || self.playlists.screen.is_some()
             || self.up_next.open
             || self.lyrics_attachment.is_some()
@@ -1058,6 +1070,7 @@ impl App {
             SourceTab::SoundCloud => &self.sc.search,
             SourceTab::Spotify => &self.spotify.search,
             SourceTab::YouTube => &self.yt.search,
+            SourceTab::Subsonic => &self.sub.search,
         }
     }
 
@@ -1067,6 +1080,7 @@ impl App {
             SourceTab::SoundCloud => &mut self.sc.search,
             SourceTab::Spotify => &mut self.spotify.search,
             SourceTab::YouTube => &mut self.yt.search,
+            SourceTab::Subsonic => &mut self.sub.search,
         }
     }
 
@@ -1078,6 +1092,9 @@ impl App {
         }
         if self.yt.account.is_some() {
             tabs.push(SourceTab::YouTube);
+        }
+        if self.sub.login.is_some() {
+            tabs.push(SourceTab::Subsonic);
         }
         tabs
     }
@@ -1108,6 +1125,7 @@ impl App {
             SourceTab::SoundCloud => self.init_sc_tab(),
             SourceTab::Spotify => self.load_spotify_section(),
             SourceTab::YouTube => self.load_youtube_section(),
+            SourceTab::Subsonic => self.load_subsonic_section(),
         }
     }
 
@@ -1118,6 +1136,7 @@ impl App {
             SourceTab::SoundCloud => self.submit_sc_search(),
             SourceTab::Spotify => self.submit_spotify_search(),
             SourceTab::YouTube => self.submit_youtube_search(),
+            SourceTab::Subsonic => self.submit_subsonic_search(),
         }
     }
 
@@ -1151,6 +1170,7 @@ impl App {
             SourceTab::SoundCloud => self.sc_activate(),
             SourceTab::Spotify => self.spotify_activate(),
             SourceTab::YouTube => self.youtube_activate(),
+            SourceTab::Subsonic => self.subsonic_activate(),
         }
     }
 
@@ -1291,6 +1311,7 @@ impl App {
             SourceTab::SoundCloud => self.move_sc_selection(delta),
             SourceTab::Spotify => self.move_spotify_selection(delta),
             SourceTab::YouTube => self.move_youtube_selection(delta),
+            SourceTab::Subsonic => self.move_subsonic_selection(delta),
         }
     }
 
@@ -1322,6 +1343,13 @@ impl App {
                 if idx < self.yt.visible_len() {
                     self.yt.selected = idx;
                     self.youtube_activate();
+                }
+            }
+            SourceTab::Subsonic => {
+                let idx = self.sub.shown().scroll + row;
+                if idx < self.sub.visible_len() {
+                    self.sub.shown_mut().selected = idx;
+                    self.subsonic_activate();
                 }
             }
         }

@@ -158,6 +158,12 @@ fn resolve_lyrics(agent: &ureq::Agent, req: &LyricsRequest) -> LyricsState {
         }
     }
 
+    if let TrackSource::HttpVod { url, .. } = &req.source
+        && let Some(state) = crate::core::subsonic::api::lyrics(agent, url)
+    {
+        return state;
+    }
+
     // 3. Local LRCLIB disk cache
     let (cached, outdated) = match load_cached_lyrics(req.track_id) {
         Some((state, false)) => return state,

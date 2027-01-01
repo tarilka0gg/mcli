@@ -47,6 +47,7 @@ impl App {
             || self.sc.auth_dialog.is_some()
             || self.spotify.dialog.is_some()
             || self.yt.dialog.is_some()
+            || self.sub.dialog.is_some()
             || self.playlists.screen.is_some()
             || self.lyrics_attachment.is_some()
         {
@@ -107,6 +108,12 @@ impl App {
                 "open": self.yt.open.as_ref().map(|(list, songs)| (list, songs.complete())),
                 "row": self.yt.selected,
                 "scroll": self.yt.scroll,
+            },
+            "subsonic": {
+                "section": self.sub.section,
+                "search": self.sub.search.as_str(),
+                "places": self.sub.places(),
+                "listening": self.sub.listening,
             },
         })
     }
@@ -199,6 +206,14 @@ impl App {
             .yt
             .selected
             .min(self.yt.visible_len().saturating_sub(1));
+
+        let from = &state["subsonic"];
+        put(&mut self.sub.section, from, "section");
+        self.sub.search.set(&piece::<String>(from, "search").unwrap_or_default());
+        if let Some(places) = piece(from, "places") {
+            self.sub.go_to(places);
+        }
+        put(&mut self.sub.listening, from, "listening");
 
         if piece(state, "syncing") == Some(true) {
             self.sync_soundcloud();

@@ -210,13 +210,14 @@ impl AudioEngine {
             );
         });
         let shared = shared_state.clone();
+        let mut passed = 0;
         let pull = move || {
             if shared.paused.load(Ordering::Acquire) {
                 return None;
             }
             let generation = shared.active_generation.load(Ordering::Acquire);
             while let Some(block) = output.try_pop() {
-                if block.generation != generation || !shared.accept_block(&block) {
+                if block.generation != generation || !shared.accept_block(&block, &mut passed) {
                     continue;
                 }
                 if block.is_track_end {
@@ -351,6 +352,9 @@ fn reconnect_track(
     Ok((decoder, position))
 }
 
+/// The next song, ready to go on with after the last sample of this one.
+type Primed = (QueueTransition, Playable, TrackDecoder);
+
 fn run_control_loop(
     cmd_rx: Receiver<AudioCommand>,
     evt_tx: Sender<AudioEvent>,
@@ -367,8 +371,12 @@ fn run_control_loop(
     let mut output = Some(initial_output);
     let mut current: Option<TrackDecoder> = None;
     let mut current_playable: Option<Playable> = None;
-    let mut primed: Option<(QueueTransition, Playable, TrackDecoder)> = None;
-    let mut pending_transition: Option<(QueueTransition, Playable, TrackDecoder)> = None;
+    let mut primed: Option<Primed> = None;
+    // The next song from a server is opened meanwhile.
+    let mut priming: Option<Receiver<Primed>> = None;
+    let mut pending_transition: Option<Primed> = None;
+    // of the next song, before the output has come to it
+    let mut pending_ended = false;
     let mut active_request_id = 0;
     let mut generation: u64 = 1;
     let mut playing = false;
@@ -594,6 +602,7 @@ fn run_control_loop(
                                 .active_generation
                                 .store(generation, Ordering::Release);
                             primed = None;
+                            priming = None;
                             pending_transition = None;
                             end_queued = ended;
                             let mut restarted_vod = false;
@@ -660,6 +669,7 @@ fn run_control_loop(
                             if active.is_none() {
                                 playing = false;
                                 primed = None;
+                                priming = None;
                                 pending_transition = None;
                                 end_queued = false;
                                 if current.is_some() {
@@ -692,6 +702,7 @@ fn run_control_loop(
                     current = None;
                     current_playable = None;
                     primed = None;
+                    priming = None;
                     pending_transition = None;
                     end_queued = false;
                     active_track_id = None;
@@ -707,13 +718,29 @@ fn run_control_loop(
                     transition,
                 } => {
                     primed = None;
+                    priming = None;
                     if let (Some(p), Some(transition)) = (playable, transition)
                         && transition.queue_revision == shared.current_queue_revision()
-                        && matches!(p.source, crate::core::types::TrackSource::Local(_))
-                        && let Ok(dec) =
-                            TrackDecoder::open(&p, out_info.sample_rate, out_info.channels)
                     {
-                        primed = Some((transition, p, dec));
+                        let (rate, channels) = (out_info.sample_rate, out_info.channels);
+                        match p.source {
+                            TrackSource::Local(_) => {
+                                if let Ok(dec) = TrackDecoder::open(&p, rate, channels) {
+                                    primed = Some((transition, p, dec));
+                                }
+                            }
+                            TrackSource::HttpVod { .. } => {
+                                let (tell, opened) = crossbeam_channel::bounded(1);
+                                let worker = std::thread::Builder::new().name("audio-prime".into());
+                                let started = worker.spawn(move || {
+                                    if let Ok(dec) = TrackDecoder::open(&p, rate, channels) {
+                                        let _ = tell.send((transition, p, dec));
+                                    }
+                                });
+                                priming = started.is_ok().then_some(opened);
+                            }
+                            TrackSource::Spotify { .. } => {}
+                        }
                     }
                 }
                 AudioCommand::Open {
@@ -733,6 +760,7 @@ fn run_control_loop(
                         .store(generation, Ordering::Release);
                     shared.paused.store(true, Ordering::Release);
                     primed = None;
+                    priming = None;
                     set_state(TransportState::Buffering, &meta);
 
                     let opened = TrackDecoder::open_with_options(
@@ -821,6 +849,7 @@ fn run_control_loop(
         {
             pending_transition = None;
             primed = None;
+            priming = None;
             end_queued = false;
             generation += 1;
             shared
@@ -871,6 +900,26 @@ fn run_control_loop(
             }
         }
 
+        // The output takes more at once than one block: what follows must be
+        // there when it comes to the next song, or there is a gap.
+        if output.is_some()
+            && !pending_ended
+            && let Some((transition, _, decoder)) = &mut pending_transition
+        {
+            for _ in 0..8 {
+                if prod.vacant_len() == 0 {
+                    break;
+                }
+                // (an error shows again once this is the current song)
+                let DecodeStep::Block(mut block) = decoder.next_block(generation) else {
+                    pending_ended = true;
+                    break;
+                };
+                block.transition = Some(*transition);
+                let _ = prod.try_push(block);
+            }
+        }
+
         if output.is_some() && current.is_some() && pending_transition.is_none() && !end_queued {
             let mut pushed = 0;
             while prod.vacant_len() > 0 && pushed < 8 {
@@ -886,6 +935,9 @@ fn run_control_loop(
                         pushed += 1;
                     }
                     DecodeStep::Eof => {
+                        if let Some(opened) = priming.take() {
+                            primed = opened.try_recv().ok();
+                        }
                         if let Some((transition, playable, mut decoder)) = primed.take()
                             && let DecodeStep::Block(mut block) = decoder.next_block(generation)
                             && shared.arm_transition(transition)
@@ -893,6 +945,7 @@ fn run_control_loop(
                             block.transition = Some(transition);
                             let _ = prod.try_push(block);
                             pending_transition = Some((transition, playable, decoder));
+                            pending_ended = false;
                         } else {
                             let eof_block = PcmBlock {
                                 generation,
@@ -1320,6 +1373,104 @@ mod tests {
         open("silent", 6);
         std::thread::sleep(Duration::from_millis(100));
         link.interrupt();
+        cmd_tx.send(AudioCommand::Shutdown).unwrap();
+        worker.join().unwrap();
+    }
+
+    /// The server takes its time for the next song: the sound goes on, and
+    /// the next song starts right after the last sample of the one before.
+    #[test]
+    fn the_next_song_from_a_server_follows_without_a_gap() {
+        use crate::core::stream::http_source::tests::{Server, ranged_response};
+        use ringbuf::traits::Consumer;
+        let body = wave_fixture();
+        let server = Server::start(move |request| {
+            if request.contains("next") {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            ranged_response(&body, request)
+        });
+        let playable = |track_id, name: &str| Playable {
+            track_id,
+            source: TrackSource::HttpVod {
+                url: format!("{}/{name}", server.url),
+                ext: "wav".into(),
+                headers: Vec::new(),
+                cover_url: None,
+            },
+            duration_ms: None,
+        };
+        let (cmd_tx, cmd_rx) = bounded(8);
+        let (evt_tx, evt_rx) = bounded(16);
+        let shared = Arc::new(OutputSharedState::new(0.0));
+        shared.set_queue_revision(7);
+        let meta = Arc::new(std::sync::Mutex::new(SnapshotMeta::default()));
+        let mut heard = None;
+        let initial = allocate_output(|pcm, _| {
+            heard = Some(pcm);
+            let info = OutputFormatInfo { device_name: "x".into(), sample_rate: 48_000, channels: 1 };
+            Ok(ActiveOutput::Simulated(info, None))
+        });
+        let (initial, mut heard) = (initial.unwrap(), heard.unwrap());
+        let worker = std::thread::spawn({
+            let (shared, meta) = (shared.clone(), meta.clone());
+            move || {
+                let (pcm, output) = (initial.pcm, initial.output);
+                run_control_loop(cmd_rx, evt_tx, pcm, output, shared, meta, simulated_output);
+            }
+        });
+        let open = AudioCommand::Open {
+            playable: playable(1, "first"),
+            autoplay: true,
+            resume_ms: None,
+            request_id: 1,
+            stream_open: None,
+        };
+        cmd_tx.send(open).unwrap();
+        let wait = Duration::from_secs(5);
+        assert!(matches!(evt_rx.recv_timeout(wait), Ok(AudioEvent::Opened { request_id: 1 })));
+        let mut queue = crate::core::queue::QueueState::default();
+        queue.replace(vec![(2, crate::core::queue::QueueSource::Local)], 0);
+        queue.revision = 7;
+        let transition = queue.transition(0, 5);
+        let prime = AudioCommand::PrimeNext { playable: Some(playable(2, "next")), transition };
+        cmd_tx.send(prime).unwrap();
+        let since = Instant::now();
+        // at the speed of a listener, somewhat faster
+        let (mut samples, mut waited) = (0, Duration::ZERO);
+        let next = loop {
+            assert!(since.elapsed() < wait, "{samples} samples and no next song");
+            let asked = Instant::now();
+            let block = loop {
+                match heard.try_pop() {
+                    Some(block) => break block,
+                    None => std::thread::sleep(Duration::from_micros(200)),
+                }
+                assert!(since.elapsed() < wait, "{samples} samples and no next song");
+            };
+            waited = waited.max(asked.elapsed());
+            assert!(!block.is_track_end, "the end came after {samples} samples");
+            if block.transition.is_some() {
+                break block;
+            }
+            samples += block.samples.len();
+            std::thread::sleep(Duration::from_millis(4));
+        };
+        assert_eq!((next.track_id, next.start_ms), (2, 0));
+        // all that the output may want at once is there before it has said
+        // that it is in the next song
+        std::thread::sleep(Duration::from_millis(50));
+        let more: Vec<_> = std::iter::from_fn(|| heard.try_pop()).collect();
+        assert!(more.len() > 60, "only {} blocks are ready", more.len());
+        let mut passed = 0;
+        assert!(shared.accept_block(&next, &mut passed));
+        assert!(more.iter().all(|block| shared.accept_block(block, &mut passed)));
+        assert!(matches!(evt_rx.recv_timeout(wait), Ok(AudioEvent::TrackChanged { track_id: 2, .. })));
+        std::thread::sleep(Duration::from_millis(50));
+        let after = heard.try_pop().expect("the song goes on");
+        let step = after.start_ms - more.last().unwrap().start_ms;
+        assert!(after.transition.is_none() && (5..=6).contains(&step), "{step} ms");
+        assert!(waited < Duration::from_millis(150), "opening the next song held this one up: {waited:?}");
         cmd_tx.send(AudioCommand::Shutdown).unwrap();
         worker.join().unwrap();
     }

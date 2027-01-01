@@ -72,7 +72,7 @@ impl App {
             let entry = self.queue.current()?;
             return match &entry.source {
                 QueueSource::SoundCloud(item) => Some(Song::SoundCloud(item.clone())),
-                QueueSource::Spotify(_) | QueueSource::YouTube(_) => None,
+                QueueSource::Spotify(_) | QueueSource::YouTube(_) | QueueSource::Subsonic(_) => None,
                 QueueSource::ImportedLocal(track) => Some(Song::Local(Box::new((**track).clone()))),
                 QueueSource::Local => {
                     Some(Song::Local(Box::new(self.local_track(entry.track_id)?.clone())))
@@ -88,7 +88,7 @@ impl App {
                 let item = self.sc.current_tracks()?.get(self.sc.selected)?;
                 Some(Song::SoundCloud(item.clone()))
             }
-            SourceTab::Spotify | SourceTab::YouTube => None,
+            SourceTab::Spotify | SourceTab::YouTube | SourceTab::Subsonic => None,
         }
     }
 
@@ -101,12 +101,14 @@ impl App {
             match self.queue.current()?.source {
                 QueueSource::Spotify(_) => SourceTab::Spotify,
                 QueueSource::YouTube(_) => SourceTab::YouTube,
+                QueueSource::Subsonic(_) => SourceTab::Subsonic,
                 _ => return None,
             }
         };
         match tab {
             SourceTab::Spotify => Some("Spotify"),
             SourceTab::YouTube => Some("YouTube Music"),
+            SourceTab::Subsonic => Some("Music server"),
             SourceTab::Local | SourceTab::SoundCloud => None,
         }
     }

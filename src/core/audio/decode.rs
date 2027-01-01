@@ -6,7 +6,6 @@ use audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{Fft, FixedSync, Resampler};
 use std::collections::VecDeque;
 use std::fs::File;
-use std::path::PathBuf;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::common::Tier;
@@ -90,7 +89,8 @@ pub struct TrackDecoder {
     duration_ms: Option<u64>,
     seekable: bool,
     native_flac: bool,
-    local_path: Option<PathBuf>,
+    /// Opened again for some seeks: a file, or an address that has parts.
+    source: Option<TrackSource>,
     skip_input_frames: usize,
 
     // Scratch buffer for interleaved f32 samples from decoded packets
@@ -134,6 +134,29 @@ fn probe_audio(
     )
 }
 
+/// A file or a stream, whether it can be seeked in, and its name's ending.
+fn open_source(
+    source: &TrackSource,
+    options: Option<&HttpOpenOptions>,
+) -> Result<(Box<dyn MediaSource>, bool, String), DecodeError> {
+    match source {
+        TrackSource::Local(path) => {
+            let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("AUDIO");
+            Ok((Box::new(file), true, ext.to_owned()))
+        }
+        TrackSource::HttpVod { url, ext, headers, .. } => {
+            let source = RangeMediaSource::open(url.clone(), headers.clone(), options);
+            let source = source.map_err(|error| {
+                DecodeError::Http(HttpAudioError::from_io(&error).unwrap_or(HttpAudioError::Network))
+            })?;
+            let seekable = source.is_seekable();
+            Ok((Box::new(source), seekable, ext.clone()))
+        }
+        TrackSource::Spotify { .. } => Err(DecodeError::Other("Not a file or stream".into())),
+    }
+}
+
 impl TrackDecoder {
     pub fn open(
         playable: &Playable,
@@ -150,39 +173,15 @@ impl TrackDecoder {
         stream_open: Option<&HttpOpenOptions>,
     ) -> Result<Self, DecodeError> {
         let mut hint = Hint::new();
-        let (media_src, seekable, codec_fallback): (Box<dyn MediaSource>, bool, String) = match &playable.source {
-            TrackSource::Spotify { uri, stream, .. } => {
-                let reader = SongReader::open(uri, stream)?;
-                return Self::with_format(playable, Box::new(reader), true, out_rate, out_channels);
-            }
-            TrackSource::Local(p) => {
-                let file = File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
-                let ext = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("AUDIO")
-                    .to_string();
-                if !ext.is_empty() {
-                    hint.with_extension(&ext);
-                }
-                (Box::new(file), true, ext.to_ascii_uppercase())
-            }
-            TrackSource::HttpVod {
-                url, ext, headers, ..
-            } => {
-                let src = RangeMediaSource::open(url.clone(), headers.clone(), stream_open)
-                    .map_err(|error| {
-                        DecodeError::Http(
-                            HttpAudioError::from_io(&error).unwrap_or(HttpAudioError::Network),
-                        )
-                    })?;
-                let sk = src.is_seekable();
-                if !ext.is_empty() {
-                    hint.with_extension(ext);
-                }
-                (Box::new(src), sk, ext.to_ascii_uppercase())
-            }
-        };
+        if let TrackSource::Spotify { uri, stream, .. } = &playable.source {
+            let reader = SongReader::open(uri, stream)?;
+            return Self::with_format(playable, Box::new(reader), true, out_rate, out_channels);
+        }
+        let (media_src, seekable, ext) = open_source(&playable.source, stream_open)?;
+        if !ext.is_empty() {
+            hint.with_extension(&ext);
+        }
+        let codec_fallback = ext.to_ascii_uppercase();
 
         let format = probe_audio(&hint, media_src)
             .map_err(|error| DecodeError::from_symphonia(error, |e| {
@@ -258,9 +257,9 @@ impl TrackDecoder {
         };
 
         let native_flac = format.format_info().short_name == "flac";
-        let local_path = match &playable.source {
-            TrackSource::Local(path) => Some(path.clone()),
-            _ => None,
+        let source = match &playable.source {
+            TrackSource::Spotify { .. } => None,
+            source => Some(source.clone()).filter(|_| seekable),
         };
         Ok(Self {
             track_id: playable.track_id,
@@ -273,7 +272,7 @@ impl TrackDecoder {
             duration_ms,
             seekable,
             native_flac,
-            local_path,
+            source,
             skip_input_frames: 0,
             decode_scratch: Vec::with_capacity(8192),
             src_queue: VecDeque::with_capacity(8192),
@@ -311,15 +310,16 @@ impl TrackDecoder {
         // lands on a frame boundary, and its MP4 reader cannot seek once it
         // has read the last packet (the last half second of an m4a, as heard).
         // Those start over with a fresh parser.
-        let mut fresh_format = if let Some(path) = &self.local_path
+        let mut fresh_format = if let Some(source) = &self.source
             && (self.native_flac || self.eof_reached)
         {
-            let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (file, _, ext) = open_source(source, None)?;
             let mut hint = Hint::new();
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                hint.with_extension(ext);
+            if !ext.is_empty() {
+                hint.with_extension(&ext);
             }
-            Some(probe_audio(&hint, Box::new(file)).map_err(|e| format!("Seek error: {e}"))?)
+            let format = probe_audio(&hint, file);
+            Some(format.map_err(|error| DecodeError::from_symphonia(error, |e| format!("Seek error: {e}")))?)
         } else {
             None
         };
