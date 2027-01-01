@@ -1,0 +1,47 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: And what you expected instead. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to get there
+      description: The keys you press, one after the other.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Local files
+        - SoundCloud
+        - Spotify
+        - YouTube Music
+        - Everywhere
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `music --version` says.
+      placeholder: music-cli 1.8.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and terminal
+      placeholder: Arch Linux, kitty
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Error messages, for example. Please leave out logins, cookies and tokens.
