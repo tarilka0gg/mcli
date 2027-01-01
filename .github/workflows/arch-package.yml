@@ -26,6 +26,8 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
+            # 1.9.0beta.1 is older than 1.9.0 for pacman, 1.9.0.beta.1 is not
+            version="${version/-/}"
             version="${version//[-+]/.}"
           else
             version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)"

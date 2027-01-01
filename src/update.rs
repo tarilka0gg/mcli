@@ -91,9 +91,13 @@ fn latest_tag(agent: &ureq::Agent) -> Result<String, String> {
     }
 }
 
-/// "1.2.3" as numbers, to compare versions.
-fn numbers(version: &str) -> Vec<u32> {
-    version.split(['.', '-']).map(|part| part.parse().unwrap_or(0)).collect()
+/// "1.2.3" as numbers, to compare versions. "1.2.3-beta.1" comes before it.
+fn numbers(version: &str) -> (Vec<u32>, bool, Vec<u32>) {
+    let parts = |text: &str| text.split('.').map(|part| part.parse().unwrap_or(0)).collect();
+    match version.split_once('-') {
+        Some((release, beta)) => (parts(release), false, parts(beta)),
+        None => (parts(version), true, Vec::new()),
+    }
 }
 
 fn fetch_and_swap(agent: &ureq::Agent, url: &str, asset: &str, tmp: &Path, dir: &Path) -> Result<(), String> {
@@ -206,6 +210,11 @@ mod tests {
         assert!(numbers("1.1.0") > numbers("1.0.99"));
         assert!(numbers("1.0.0") <= numbers("1.0.0"));
         assert!(numbers("2.0") > numbers("1.9.9"));
+        // who tries a beta is offered the release, and nothing older
+        assert!(numbers("1.9.0") > numbers("1.9.0-beta.1"));
+        assert!(numbers("1.9.0-beta.10") > numbers("1.9.0-beta.9"));
+        assert!(numbers("1.9.0-beta.1") > numbers("1.8.0"));
+        assert!(numbers("1.8.1") < numbers("1.9.0-beta.1"));
     }
 
     #[test]
